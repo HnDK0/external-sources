@@ -8,6 +8,14 @@ sources:
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/kakuyomu.png"
     language: "ja"
     requires: ["fetch", "urls", "content", "catalog", "meta"]
+  - id: "rawkuma"
+    name: "Rawkuma"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/ja/rawkuma.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/rawkuma.png"
+    language: "ja"
+    content_type: "manga"
+    requires: ["urls", "catalog", "fetch"]
   - id: "syosetu"
     name: "Syosetu"
     version: "1.1.2"
