@@ -11,28 +11,18 @@
 --   Texto    : #arrticle (<p> + bloques de publicidad .free-support-top)
 -- El sitio tiene espejos (ranobes.net / ranobes.top): todas las URLs se normalizan a baseUrl.
 --
--- Anti-bot del sitio: si marca tu IP por exceso de peticiones ("violation") responde con una página
--- "Security check" (título "Just a moment...", formulario #vb-challenge-form, widget Cloudflare
--- Turnstile). Solo una persona puede resolverla (en un WebView/navegador): el plugin NO intenta saltarla.
--- Con el código de NoveLA a la vista, lo que corresponde hacer desde el plugin es:
---   1) cf_options.trigger_markers: el interceptor de Cloudflare de la app solo reconoce los marcadores de
---      Cloudflare; esta página no los tiene, así que la app nunca abría su WebView y el plugin recibía la
---      página del reto en lugar del capítulo. Con estos marcadores la app lanza su flujo de verificación.
---   2) Si el reto sigue sin resolverse, show_error(…, url): el lector muestra un diálogo con un botón que
---      abre esa URL en el WebView de la app (las cookies se comparten con las peticiones del plugin).
---   3) Espaciar las peticiones propias y no guardar la página del reto como si fuera una ficha o capítulo.
---   4) Ajuste opcional "Chapter list = Lite": no recorre las ~N/25 páginas de capítulos (ver más abajo).
+-- Custom captcha ("Security check" / #vb-challenge-form / Turnstile):
+--   MiruTime's Cloudflare bypass only runs a hidden off-screen WebView and waits for cf_clearance,
+--   and intercepting chapter HTML via cf_options.trigger_markers strips authUrl in the Reader.
+--   Detecting the challenge page in Lua and calling show_error(title, message, url) surfaces an
+--   in-app WebView button on every screen (Catalog, Book Details, Chapters, and Reader) sharing
+--   cookies with the plugin's HTTP client.
 id       = "ranobes"
 name     = "Ranobes"
-version  = "1.1.2"
+version  = "1.1.3"
 baseUrl  = "https://ranobes.net"
 language = "en"
 icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/ranobes.png"
-
--- Marcadores del "Security check" propio del sitio (la app los usa para activar su verificación en WebView)
-cf_options = {
-    trigger_markers = { 'id="vb-challenge-form"', 'name="vb_challenge"' },
-}
 
 -- ── Hélpers ───────────────────────────────────────────────────────────────────
 
@@ -42,8 +32,8 @@ cf_options = {
 local _libs
 local function LIB(id)
     if type(require_lib) ~= "function" then
-        show_error("Requires NoveLA update", "This plugin needs the shared libraries")
-        error("Requires NoveLA update (require_lib)", 0)
+        show_error("Requires app update", "This plugin needs the shared libraries")
+        error("Requires app update (require_lib)", 0)
     end
     if not _libs then _libs = {} end
     if not _libs[id] then _libs[id] = require_lib(id) end
@@ -68,63 +58,43 @@ local function nowMs()
     return t
 end
 
--- Ritmo de peticiones: al menos MIN_GAP_MS entre dos peticiones propias del plugin (listados, fichas,
--- páginas de capítulos). Cargar los capítulos de una novela larga son decenas de páginas seguidas, que
--- es justo lo que dispara el anti-bot del sitio.
-local MIN_GAP_MS = 800
-local _lastReq = 0
-local function throttle()
-    local wait = MIN_GAP_MS - (nowMs() - _lastReq)
-    if wait > 0 then sleep(math.floor(wait)) end
-    _lastReq = nowMs()
-end
+-- ── Custom Captcha / WebView ──────────────────────────────────────────────────
 
--- ¿Es la página "Security check" del sitio? (formulario del reto y su token oculto)
+local CHALLENGE_TITLE = "Ranobes — Security check"
+local CHALLENGE_TEXT  = "Ranobes requested a security check (Turnstile captcha).\n\n"
+    .. "Tap the button below to open the page in the in-app WebView, complete the verification, "
+    .. "then go back and retry."
+
+-- Ranobes custom "Security check" page (#vb-challenge-form / vb_challenge hidden input)
 local function isSecurityCheck(body)
     if not body or body == "" then return false end
     return body:find('id="vb-challenge-form"', 1, true) ~= nil
         or body:find('name="vb_challenge"', 1, true) ~= nil
 end
 
--- Si el bypass de la app no pudo con el reto, http_get devuelve code = -1 y el mensaje de la excepción
+-- App-level CF bypass failure (MiruTime: errorType == "CfChallengeRequired" / "CF challenge required";
+-- NoveLA: "cloudflare verification failed")
 local function bypassFailed(r)
-    return r ~= nil and r.code == -1
-        and tostring(r.body or ""):lower():find("cloudflare verification failed", 1, true) ~= nil
+    if not r or r.code ~= -1 then return false end
+    if r.errorType == "CfChallengeRequired" then return true end
+    local msg = tostring(r.body or ""):lower()
+    return msg:find("cf challenge required", 1, true) ~= nil
+        or msg:find("cloudflare verification failed", 1, true) ~= nil
 end
 
 local function isChallenge(r)
     return r ~= nil and (isSecurityCheck(r.body) or bypassFailed(r))
 end
 
--- URL del último reto visto durante la llamada en curso. Los puntos de entrada que el motor revisa
--- (catálogo, parsePage, getChapterText) lo convierten en un diálogo con botón al WebView.
-local _challengeUrl = nil
-
-local CHALLENGE_TITLE = "Ranobes — Security check"
-local CHALLENGE_TEXT  = "Ranobes pidió una verificación (Security check / Turnstile) para tu IP.\n\n"
-    .. "Pulsa «Open», resuélvela en el WebView (incluido el botón «I'm not a robot.») y vuelve a intentarlo. "
-    .. "Si reaparece enseguida, espera unos minutos: el sitio limita las peticiones por IP."
-
 local function reportSecurityCheck(url)
-    _challengeUrl = url
-    log_error("ranobes: el sitio pidió su 'Security check' (Turnstile) en " .. tostring(url)
-        .. " — resuélvelo una vez en el WebView/navegador y reintenta; si sigue, espera unos minutos")
-end
-
-local function beginCall() _challengeUrl = nil end
-
-local function finishCall()
-    if _challengeUrl then
-        show_error(CHALLENGE_TITLE, CHALLENGE_TEXT, _challengeUrl)
-        _challengeUrl = nil
-    end
+    log_error("ranobes: security check (Turnstile) encountered at " .. tostring(url))
+    show_error(CHALLENGE_TITLE, CHALLENGE_TEXT, url)
 end
 
 -- Caché de la ficha (título/portada/descripción/géneros/estado/rating). NUNCA para capítulos.
 local _pageCache = {}
 local function fetchPage(url)
     if _pageCache[url] then return _pageCache[url] end
-    throttle()
     local r = http_get(url)
     if isChallenge(r) then
         reportSecurityCheck(url)
@@ -245,24 +215,23 @@ end
 
 -- Descarga una página de listado y la parsea con `parser`. La página fuera de rango (404) es el fin.
 local function fetchList(url, parser)
-    throttle()
     local r = http_get(url)
     if isChallenge(r) then
         reportSecurityCheck(url)
-        return { items = {}, hasNext = false }
+        return { items = {}, hasNext = false }, true
     end
     if not r.success then
         if r.code ~= 404 then
             log_error("ranobes: HTTP " .. tostring(r.code) .. " en " .. url)
         end
-        return { items = {}, hasNext = false }
+        return { items = {}, hasNext = false }, false
     end
     local items = parser(r.body)
     if #items == 0 then
         log_info("ranobes: 0 resultados en " .. url .. " (body=" .. #r.body .. " bytes)")
     end
     -- shared "#items > 0" half + the site's own DLE nav-arrow check
-    return { items = items, hasNext = (LIB("catalog").hasNextPage(items) and hasNextLink(r.body)) }
+    return { items = items, hasNext = (LIB("catalog").hasNextPage(items) and hasNextLink(r.body)) }, false
 end
 
 local function pagePath(base, page)
@@ -274,21 +243,13 @@ end
 -- Al abrir: últimas actualizaciones (/updates/). Si esa página no diera nada se usa el
 -- catálogo completo (/novels/, novelas nuevas primero).
 
-local function catalogListImpl(index)
+function getCatalogList(index)
     local page = LIB("catalog").nextIndex(index)
-    local res = fetchList(pagePath(baseUrl .. "/updates/", page), parseUpdates)
-    -- con el reto activo no tiene sentido probar otra página: es el mismo bloqueo
-    if #res.items > 0 or page > 1 or _challengeUrl then return res end
+    local res, challenged = fetchList(pagePath(baseUrl .. "/updates/", page), parseUpdates)
+    if #res.items > 0 or page > 1 or challenged then return res end
 
     log_info("ranobes: /updates/ no dio filas; se usa /novels/")
-    return fetchList(baseUrl .. "/novels/", parseArticles)
-end
-
-function getCatalogList(index)
-    beginCall()
-    local res = catalogListImpl(index)
-    finishCall()
-    return res
+    return (fetchList(baseUrl .. "/novels/", parseArticles))
 end
 
 -- ── Filtros: URL del módulo DLE Filter ────────────────────────────────────────
@@ -341,11 +302,8 @@ local SEARCH_SORT = "news_read;desc"
 function getCatalogSearch(index, query)
     local q = string_trim(query or "")
     if q == "" then return { items = {}, hasNext = false } end
-    beginCall()
     local url = buildFilterUrl({ { "l.title", enc(q) } }, SEARCH_SORT, LIB("catalog").nextIndex(index))
-    local res = fetchList(url, parseArticles)
-    finishCall()
-    return res
+    return (fetchList(url, parseArticles))
 end
 
 -- ── Detalles del libro ────────────────────────────────────────────────────────
@@ -530,7 +488,6 @@ end
 local function fetchChapterData(id, sitePage)
     local url = chaptersUrl(id, sitePage)
     for attempt = 1, 2 do
-        throttle()
         local r = http_get(url)
         if isChallenge(r) then
             reportSecurityCheck(url)
@@ -577,8 +534,7 @@ local function stripDates(rows)
     return out
 end
 
--- Modo completo: lista real (títulos y URLs del sitio). Es el modo por defecto.
-local function fullParsePage(bookUrl, page)
+function parsePage(bookUrl, page)
     local id = bookIdOf(bookUrl)
     if not id then
         log_error("ranobes: no pude sacar el id de " .. tostring(bookUrl))
@@ -598,144 +554,6 @@ local function fullParsePage(bookUrl, page)
     if not data then return { chapters = {}, totalPages = total } end
 
     return { chapters = stripDates(reversed(rowsFromData(data))), totalPages = total }
-end
-
--- ── Modo Lite (opcional, ajuste "Chapter list") ───────────────────────────────
--- La lista real exige recorrer ~N/25 páginas del sitio (28 para 692 capítulos; 120+ en novelas largas),
--- y ese volumen es lo que puede hacer saltar el anti-bot. En Lite la lista se fabrica con UNA petición
--- (el total de capítulos): "Chapter 1" … "Chapter N" por posición (1 = el más viejo), y el capítulo real
--- se busca recién al abrirlo. Costes a tener en cuenta:
---   * Títulos simbólicos: la numeración es la POSICIÓN en el sitio, que no siempre coincide con el
---     número del título real (capítulos especiales, "Two in One"…). Al abrir un capítulo, su primera
---     línea muestra el título real.
---   * La app guarda por capítulo una URL única y la descarga ella misma antes de llamar al plugin. Aquí esa
---     URL es interna (un archivo estático del sitio con ?ranobes_lite=<id>-<posición>), de modo que
---     "abrir en el navegador" no lleva al capítulo. Cambiar de modo en un libro ya agregado requiere
---     volver a agregarlo (las URLs de un modo y otro no se mezclan).
---   * Al abrir un capítulo el plugin consulta la página de lista que lo contiene (se cachea, así que leer
---     capítulos seguidos casi no la repite) y luego pide el capítulo real.
-
-local PREF_KEY       = "ranobes_chapter_list"
-local LITE_PAGE_SIZE = 500                                      -- capítulos por "página" virtual de la lista
-local LITE_PATH      = "/templates/Dark/images/favicon.ico"     -- archivo estático que sí existe en el sitio
-
-local function liteMode()
-    return get_preference(PREF_KEY) == "lite"
-end
-
-function getSettingsSchema()
-    local cur = get_preference(PREF_KEY)
-    if cur ~= "lite" then cur = "full" end
-    return {
-        {
-            key     = PREF_KEY,
-            type    = "select",
-            label   = "Chapter list (re-add books after changing)",
-            current = cur,
-            options = {
-                { value = "full", label = "Full — real titles (many requests on long novels)" },
-                { value = "lite", label = "Lite — numbered chapters, opened on demand" },
-            },
-        },
-    }
-end
-
-local function litePlaceholder(id, pos)
-    return baseUrl .. LITE_PATH .. "?ranobes_lite=" .. id .. "-" .. pos
-end
-
-local function parseLiteUrl(u)
-    local id, pos = tostring(u or ""):match("ranobes_lite=(%d+)%-(%d+)")
-    if id then return id, tonumber(pos) end
-    return nil
-end
-
--- Total de capítulos que informa el sitio (count_all); si faltara, se estima con las páginas
-local function liteCount(data)
-    local n = math.floor(tonumber(data and data.count_all) or 0)
-    if n > 0 then return n end
-    local rows = rowsFromData(data)
-    local pages = math.floor(tonumber(data and data.pages_count) or 1)
-    return (pages - 1) * 25 + #rows
-end
-
-local function liteParsePage(bookUrl, page)
-    local id = bookIdOf(bookUrl)
-    if not id then
-        log_error("ranobes: no pude sacar el id de " .. tostring(bookUrl))
-        return { chapters = {}, totalPages = 1 }
-    end
-    local first = firstChapterData(id)
-    if not first then return { chapters = {}, totalPages = 1 } end
-
-    local count = liteCount(first.data)
-    local total = math.max(1, math.ceil(count / LITE_PAGE_SIZE))
-    local from = (page - 1) * LITE_PAGE_SIZE + 1
-    local to = math.min(count, page * LITE_PAGE_SIZE)
-    local chapters = {}
-    for pos = from, to do
-        table.insert(chapters, { title = "Chapter " .. pos, url = litePlaceholder(id, pos) })
-    end
-    return { chapters = chapters, totalPages = total }
-end
-
--- Páginas de lista ya descargadas, por (libro, total, página): con otro total las posiciones se desplazan
-local _lpCache, _lpCount = {}, 0
-
--- Fila { title, url } del capítulo en la posición `pos` (1 = el más viejo), o nil
-local function resolveLiteRow(id, pos)
-    local first = firstChapterData(id)
-    if not first then return nil end
-    local count = liteCount(first.data)
-
-    for attempt = 1, 3 do
-        if pos < 1 or pos > count then
-            log_error("ranobes: el capítulo " .. pos .. " no existe (el sitio informa " .. count .. ")")
-            return nil
-        end
-        local limit = math.floor(tonumber(first.data.limit) or 25)
-        if limit < 1 then limit = 25 end
-        local idx = count - pos                       -- 0 = el más nuevo
-        local sitePage = math.floor(idx / limit) + 1
-        local inPage = idx % limit + 1
-
-        local data
-        if sitePage == 1 then
-            data = first.data
-        else
-            local key = id .. ":" .. count .. ":" .. sitePage
-            data = _lpCache[key]
-            if not data then
-                data = fetchChapterData(id, sitePage)
-                if not data then return nil end
-                if _lpCount >= 12 then _lpCache, _lpCount = {}, 0 end
-                _lpCache[key] = data
-                _lpCount = _lpCount + 1
-            end
-        end
-
-        if liteCount(data) == count then
-            return rowsFromData(data)[inPage]
-        end
-        -- el sitio cambió de total entre la página 1 y esta: releer la página 1 y rehacer la cuenta
-        _chCache[id] = nil
-        first = firstChapterData(id)
-        if not first then return nil end
-        count = liteCount(first.data)
-    end
-    return nil
-end
-
-function parsePage(bookUrl, page)
-    beginCall()
-    local res
-    if liteMode() then
-        res = liteParsePage(bookUrl, page)
-    else
-        res = fullParsePage(bookUrl, page)
-    end
-    finishCall()
-    return res
 end
 
 -- Fecha de la última actualización = fecha del capítulo más nuevo (YYYY-MM-DD)
@@ -766,8 +584,13 @@ local function wrapBareText(inner)
     return inner
 end
 
--- Texto de una página de capítulo ya descargada
-local function chapterTextFromHtml(html, url)
+function getChapterText(html, url)
+    if not html or html == "" then return "" end
+    if isSecurityCheck(html) then
+        reportSecurityCheck(url)
+        return ""
+    end
+
     local cleaned = html_remove(html,
         "script", "style", "ins", "iframe",
         ".free-support-top", "[id^=bg-ssp]", ".adsbygoogle"
@@ -781,47 +604,6 @@ local function chapterTextFromHtml(html, url)
     end
 
     return applyStandardContentTransforms(html_text(wrapBareText(el.html)))
-end
-
--- Modo Lite: la URL interna lleva (libro, posición); aquí se busca y se pide el capítulo real
-local function liteChapterText(id, pos)
-    local row = resolveLiteRow(id, pos)
-    if not row then
-        log_error("ranobes: no pude ubicar el capítulo " .. tostring(pos) .. " del libro " .. tostring(id))
-        return ""
-    end
-    throttle()
-    local r = http_get(row.url)
-    if isChallenge(r) then
-        reportSecurityCheck(row.url)
-        return ""
-    end
-    if not r.success then
-        log_error("ranobes: HTTP " .. tostring(r.code) .. " en " .. row.url)
-        return ""
-    end
-    local text = chapterTextFromHtml(r.body, row.url)
-    if text == "" then return "" end
-    return row.title .. "\n\n" .. text
-end
-
-function getChapterText(html, url)
-    beginCall()
-    local text = ""
-
-    local liteId, litePos = parseLiteUrl(url)
-    if liteId then
-        text = liteChapterText(liteId, litePos)
-    elseif html and html ~= "" then
-        if isSecurityCheck(html) then
-            reportSecurityCheck(url)
-        else
-            text = chapterTextFromHtml(html, url)
-        end
-    end
-
-    finishCall()
-    return text
 end
 
 -- ── Filtros ───────────────────────────────────────────────────────────────────
@@ -1182,9 +964,6 @@ function getCatalogFiltered(index, filters)
         { "v.languages",  csv(filters["languages_excluded"]) },
     }
 
-    beginCall()
     local url = buildFilterUrl(specs, filters["sort"] or DEFAULT_SORT, page)
-    local res = fetchList(url, parseArticles)
-    finishCall()
-    return res
+    return (fetchList(url, parseArticles))
 end
