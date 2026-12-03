@@ -3,7 +3,7 @@ name: "English"
 sources:
   - id: "asurascans"
     name: "Asura Scans"
-    version: "1.7.2"
+    version: "1.7.3"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/asurascans.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/asurascans.webp"
     language: "en"

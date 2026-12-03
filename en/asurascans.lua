@@ -1,11 +1,15 @@
 id       = "asurascans"
 name     = "Asura Scans"
--- Version: 1.7.2
-version  = "1.7.2"
+-- Version: 1.7.3
+version  = "1.7.3"
 baseUrl  = "https://asurascans.com"
 language = "en"
 icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/asurascans.webp"
 content_type = "manga"
+-- Browse page accepts search text + filters in one query (params verified in
+-- _astro/BrowseFilters.*.js): q, genres, status, type, sort, order, page.
+-- Declaring this routes combined search+filters here.
+search_filters = true
 
 -- Manga/manhwa source: chapters are image pages. getPageList returns the
 -- ORDERED ORIGINAL CDN URLs (raw, un-rewritten) — the app renders them
@@ -85,7 +89,12 @@ local MONTHS = { Jan = 1, Feb = 2, Mar = 3, Apr = 4, May = 5, Jun = 6,
 local function parseChapterDate(text)
     local now = os.time()
     local t = string_clean(text)
-    local n, unit = string.match(t, "(%d+)%s+(hour|day|week|month|year)s?%s+ago")
+    -- No alternation in Lua patterns: check each unit separately.
+    local n, unit
+    for _, u in ipairs({ "hour", "day", "week", "month", "year" }) do
+        n = string.match(t, "(%d+)%s+" .. u .. "s?%s+ago")
+        if n then unit = u break end
+    end
     if n then
         local mult = { hour = 3600, day = 86400, week = 7 * 86400,
                        month = 30 * 86400, year = 365 * 86400 }
@@ -153,9 +162,14 @@ local function parseCards(body)
     return items
 end
 
+-- Каталог и поиск живут на одной странице /browse/comics (проверено: и
+-- ?page=N, и ?q= возвращают карточки). Параметры фильтров — из
+-- BrowseFilters.*.js: genres=slug1,slug2; status=all|ongoing|completed|hiatus|
+-- dropped|axed; type=all|manhwa|manhua|manga; sort=update|popular|rating|name|
+-- newest; order=desc|asc. Всё, что равно дефолту, сайт в URL не пишет.
 function getCatalogList(index)
     local page = LIB("catalog").nextIndex(index)
-    local url = baseUrl .. "/browse"
+    local url = baseUrl .. "/browse/comics"
     if page > 1 then url = url .. "?page=" .. tostring(page) end
     local body = fetchDirect(url)
     if not body then return { items = {}, hasNext = false } end
@@ -166,11 +180,130 @@ function getCatalogList(index)
 end
 
 function getCatalogSearch(index, query)
-    if index > 0 then return { items = {}, hasNext = false } end
-    local url = baseUrl .. "/browse?search=" .. LIB("catalog").urlEncode(query)
+    local page = LIB("catalog").nextIndex(index)
+    local url = baseUrl .. "/browse/comics?q=" .. LIB("catalog").urlEncode(query)
+    if page > 1 then url = url .. "&page=" .. tostring(page) end
     local body = fetchDirect(url)
     if not body then return { items = {}, hasNext = false } end
-    return { items = parseCards(body), hasNext = false }
+    local items = parseCards(body)
+    return { items = items, hasNext = LIB("catalog").hasNextPage(items) }
+end
+
+-- Filter vocabulary — verified live on /browse/comics (BrowseFilters props)
+-- and in the client JS. Creator filters (author/artist) intentionally omitted.
+local FILTER_GENRES = {
+    { value = "action", label = "Action" },
+    { value = "adventure", label = "Adventure" },
+    { value = "comedy", label = "Comedy" },
+    { value = "crazy-mc", label = "Crazy MC" },
+    { value = "dark-fantasy", label = "Dark Fantasy" },
+    { value = "demon", label = "Demon" },
+    { value = "drama", label = "Drama" },
+    { value = "dungeons", label = "Dungeons" },
+    { value = "fantasy", label = "Fantasy" },
+    { value = "game", label = "Game" },
+    { value = "genius-mc", label = "Genius MC" },
+    { value = "isekai", label = "Isekai" },
+    { value = "magic", label = "Magic" },
+    { value = "martial-arts", label = "Martial Arts" },
+    { value = "murim", label = "Murim" },
+    { value = "mystery", label = "Mystery" },
+    { value = "necromancer", label = "Necromancer" },
+    { value = "overpowered", label = "Overpowered" },
+    { value = "psychological", label = "Psychological" },
+    { value = "regression", label = "Regression" },
+    { value = "reincarnation", label = "Reincarnation" },
+    { value = "revenge", label = "Revenge" },
+    { value = "romance", label = "Romance" },
+    { value = "school-life", label = "School Life" },
+    { value = "sci-fi", label = "Sci-Fi" },
+    { value = "shoujo", label = "Shoujo" },
+    { value = "shounen", label = "Shounen" },
+    { value = "slice-of-life", label = "Slice of Life" },
+    { value = "supernatural", label = "Supernatural" },
+    { value = "system", label = "System" },
+    { value = "tower", label = "Tower" },
+    { value = "tragedy", label = "Tragedy" },
+    { value = "transmigration", label = "Transmigration" },
+    { value = "villain", label = "Villain" },
+    { value = "violence", label = "Violence" },
+    { value = "wuxia", label = "Wuxia" },
+}
+
+local FILTER_STATUS = {
+    { value = "all", label = "All" },
+    { value = "ongoing", label = "Ongoing" },
+    { value = "completed", label = "Completed" },
+    { value = "hiatus", label = "Hiatus" },
+    { value = "dropped", label = "Dropped" },
+    { value = "axed", label = "Axed" },
+}
+
+local FILTER_TYPE = {
+    { value = "all", label = "All" },
+    { value = "manhwa", label = "Manhwa" },
+    { value = "manhua", label = "Manhua" },
+    { value = "manga", label = "Manga" },
+}
+
+local FILTER_SORT = {
+    { value = "update", label = "Latest Update" },
+    { value = "popular", label = "Popular" },
+    { value = "rating", label = "Rating" },
+    { value = "name", label = "A-Z" },
+    { value = "newest", label = "Newest" },
+}
+
+local FILTER_ORDER = {
+    { value = "desc", label = "Descending" },
+    { value = "asc", label = "Ascending" },
+}
+
+function getFilterList()
+    return {
+        { type = "select", key = "sort", label = "Sort By", defaultValue = "update", options = FILTER_SORT },
+        { type = "select", key = "order", label = "Sort Direction", defaultValue = "desc", options = FILTER_ORDER },
+        { type = "select", key = "status", label = "Status", defaultValue = "all", options = FILTER_STATUS },
+        { type = "select", key = "type", label = "Type", defaultValue = "all", options = FILTER_TYPE },
+        { type = "checkbox", key = "genre", label = "Genres", options = FILTER_GENRES },
+    }
+end
+
+function getCatalogFiltered(index, filters)
+    filters = filters or {}
+    local page = LIB("catalog").nextIndex(index)
+    -- _query arrives as an array ({"word"}) in Lua, not a string.
+    local q = filters._query
+    if type(q) == "table" then q = q[1] end
+
+    local params = {}
+    local function add(k, v)
+        if v ~= nil and v ~= "" then params[#params + 1] = k .. "=" .. tostring(v) end
+    end
+
+    add("q", q and LIB("catalog").urlEncode(q) or nil)
+    local genres = filters["genre_included"] or {}
+    if #genres > 0 then
+        local slugs = {}
+        for _, g in ipairs(genres) do slugs[#slugs + 1] = tostring(g) end
+        add("genres", table.concat(slugs, ","))
+    end
+    local status = filters["status"]
+    if status and status ~= "all" then add("status", status) end
+    local ctype = filters["type"]
+    if ctype and ctype ~= "all" then add("type", ctype) end
+    local sort = filters["sort"]
+    if sort and sort ~= "update" then add("sort", sort) end
+    local order = filters["order"]
+    if order and order ~= "desc" then add("order", order) end
+    if page > 1 then add("page", page) end
+
+    local url = baseUrl .. "/browse/comics"
+    if #params > 0 then url = url .. "?" .. table.concat(params, "&") end
+    local body = fetchDirect(url)
+    if not body then return { items = {}, hasNext = false } end
+    local items = parseCards(body)
+    return { items = items, hasNext = LIB("catalog").hasNextPage(items) }
 end
 
 function getBookTitle(bookUrl)
