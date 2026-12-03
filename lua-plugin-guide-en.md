@@ -135,6 +135,16 @@ How it works:
 - **Where it applies:** covers in the source's catalog, on the book/manga page, offline cover downloads (library/backup), chapter images on EPUB export.
 - Does not affect the plugin's own HTTP requests (`http_get`/`http_post`) — those still use their own `config.headers`.
 
+**`image_origin`** — a custom `Origin` header for images (optional). Needed by CDNs that authorize image reads by the source Origin rather than the Referer (for example `kagane` → `kstatic.to`). Declared as a global at the root of the script:
+
+```lua
+image_origin = "https://site.com"
+```
+
+- Sent as the `Origin` header only for this source's images (covers, chapter pages, offline/EPUB); other sources are unaffected.
+- Does not affect the plugin's own HTTP requests (`http_get`/`http_post`) — set `Origin` there via `config.headers`.
+- If the CDN accepts the Referer, `image_origin` is not needed; if it requires the Origin, `referer` alone is not enough.
+
 ---
 
 ## Required Functions
