@@ -16,8 +16,14 @@
 --                              word (default ".header-stats strong")
 --   lastUpdateSelector string  elements scanned for "Updated N units ago"
 --                              (default ".chapter-latest-container .update")
+--   chapterRange       boolean chapter filter uses chapter_min/chapter_max
+--                              (novelphoenix 3.62) instead of totalchapter
+--   modernFilters      boolean add the content_rating / latest_release_date
+--                              selects introduced by novelphoenix 3.62
+--   genresExtra        table   extra { value, label } genre options for the
+--                              ids that exist only on one site
 -- =====================================================================
-local version = "1.0.0"
+local version = "1.0.1"
 
 local urls = require_lib("urls")
 local meta = require_lib("meta")
@@ -201,7 +207,9 @@ function M.getChapterList(config, bookUrl)
     local ar = http_get(ajaxUrl .. "?" .. params)
     if not ar.success then return {} end
 
-    -- Step 3: parse JSON
+    -- Step 3: parse JSON. The row carries the bare chapter name in `title`
+    -- (no "Chapter N - " prefix since the 3.62 rewrite) plus the number in
+    -- `n_sort`; the app numbers chapters itself, so title is used as is.
     local json = json_parse(ar.body)
     if not json or not json.data then return {} end
 
@@ -261,12 +269,16 @@ end
 
 -- ── Rating ──────────────────────────────────────────────────────────
 
--- Book rating from the book page: <strong class="nub">4.6</strong>
+-- Book rating from the book page: <strong class="nub">4.6</strong>. Pages
+-- without the .nub node still carry the score in the star widget
+-- (<div class="my-rating" data-rating="4.6">), so fall back to it.
 function M.getBookRating(config, bookUrl)
     local r = http_get(bookUrl)
     if not r.success then return nil end
     local el = html_select_first(r.body, ".rating .nub")
-    return el and string_clean(el.text) or nil
+    if el then return string_clean(el.text) end
+    local score = html_attr(r.body, ".rating .my-rating", "data-rating")
+    return score ~= "" and score or nil
 end
 
 -- ── Status / last update ────────────────────────────────────────────
@@ -305,8 +317,9 @@ end
 
 -- ── Filter list ─────────────────────────────────────────────────────
 
-function M.getFilterList()
-    return {
+function M.getFilterList(config)
+    config = config or {}
+    local filters = {
         {
             type         = "select",
             key          = "sort",
@@ -388,67 +401,106 @@ function M.getFilterList()
                 { value = "1001,1000000", label = ">1000"  },
             }
         },
-        {
-            type  = "checkbox",
-            key   = "language",
-            label = "Language",
-            options = {
-                { value = "1", label = "Chinese"  },
-                { value = "2", label = "Korean"   },
-                { value = "3", label = "Japanese" },
-                { value = "4", label = "English"  },
-            }
-        },
-        {
-            type  = "checkbox",
-            key   = "genres",
-            label = "Genres",
-            options = {
-                { value = "3",  label = "Action"        },
-                { value = "28", label = "Adult"         },
-                { value = "4",  label = "Adventure"     },
-                { value = "46", label = "Anime"         },
-                { value = "5",  label = "Comedy"        },
-                { value = "24", label = "Drama"         },
-                { value = "44", label = "Eastern"       },
-                { value = "26", label = "Ecchi"         },
-                { value = "48", label = "Fan-fiction"   },
-                { value = "6",  label = "Fantasy"       },
-                { value = "19", label = "Game"          },
-                { value = "25", label = "Gender Bender" },
-                { value = "7",  label = "Harem"         },
-                { value = "12", label = "Historical"    },
-                { value = "37", label = "Horror"        },
-                { value = "49", label = "Isekai"        },
-                { value = "2",  label = "Josei"         },
-                { value = "45", label = "Lgbt+"         },
-                { value = "50", label = "Magic"         },
-                { value = "15", label = "Martial Arts"  },
-                { value = "8",  label = "Mature"        },
-                { value = "34", label = "Mecha"         },
-                { value = "16", label = "Mystery"       },
-                { value = "9",  label = "Psychological" },
-                { value = "43", label = "Reincarnation" },
-                { value = "1",  label = "Romance"       },
-                { value = "21", label = "School Life"   },
-                { value = "20", label = "Sci-fi"        },
-                { value = "10", label = "Seinen"        },
-                { value = "38", label = "Shoujo"        },
-                { value = "17", label = "Shounen"       },
-                { value = "13", label = "Slice of Life" },
-                { value = "29", label = "Smut"          },
-                { value = "42", label = "Sports"        },
-                { value = "18", label = "Supernatural"  },
-                { value = "58", label = "System"        },
-                { value = "32", label = "Tragedy"       },
-                { value = "31", label = "Wuxia"         },
-                { value = "23", label = "Xianxia"       },
-                { value = "22", label = "Xuanhuan"      },
-                { value = "14", label = "Yaoi"          },
-                { value = "62", label = "Yuri"          },
-            }
-        },
     }
+
+    -- novelphoenix 3.62 added these two selects; older member sites
+    -- (novelfire.net) ignore the params, so they are opt-in per config.
+    if config.modernFilters then
+        table.insert(filters, {
+            type         = "select",
+            key          = "content_rating",
+            label        = "Content Rating",
+            defaultValue = "-1",
+            options = {
+                { value = "-1", label = "All"        },
+                { value = "0",  label = "Safe"       },
+                { value = "1",  label = "Suggestive" },
+                { value = "2",  label = "18+"        },
+            }
+        })
+        table.insert(filters, {
+            type         = "select",
+            key          = "last_updated",
+            label        = "Last Updated",
+            defaultValue = "-1",
+            options = {
+                { value = "-1", label = "Any time"        },
+                { value = "0",  label = "Within 24 hours" },
+                { value = "1",  label = "Within 7 days"   },
+                { value = "2",  label = "Within 30 days"  },
+                { value = "3",  label = "Within 3 months" },
+            }
+        })
+    end
+
+    table.insert(filters, {
+        type  = "checkbox",
+        key   = "language",
+        label = "Language",
+        options = {
+            { value = "1", label = "Chinese"  },
+            { value = "2", label = "Korean"   },
+            { value = "3", label = "Japanese" },
+            { value = "4", label = "English"  },
+        }
+    })
+
+    table.insert(filters, {
+        type  = "checkbox",
+        key   = "genres",
+        label = "Genres",
+        options = {
+            { value = "3",  label = "Action"        },
+            { value = "28", label = "Adult"         },
+            { value = "4",  label = "Adventure"     },
+            { value = "46", label = "Anime"         },
+            { value = "5",  label = "Comedy"        },
+            { value = "24", label = "Drama"         },
+            { value = "44", label = "Eastern"       },
+            { value = "26", label = "Ecchi"         },
+            { value = "48", label = "Fan-fiction"   },
+            { value = "6",  label = "Fantasy"       },
+            { value = "19", label = "Game"          },
+            { value = "25", label = "Gender Bender" },
+            { value = "7",  label = "Harem"         },
+            { value = "12", label = "Historical"    },
+            { value = "37", label = "Horror"        },
+            { value = "49", label = "Isekai"        },
+            { value = "2",  label = "Josei"         },
+            { value = "45", label = "Lgbt+"         },
+            { value = "50", label = "Magic"         },
+            { value = "15", label = "Martial Arts"  },
+            { value = "8",  label = "Mature"        },
+            { value = "34", label = "Mecha"         },
+            { value = "16", label = "Mystery"       },
+            { value = "9",  label = "Psychological" },
+            { value = "43", label = "Reincarnation" },
+            { value = "1",  label = "Romance"       },
+            { value = "21", label = "School Life"   },
+            { value = "20", label = "Sci-fi"        },
+            { value = "10", label = "Seinen"        },
+            { value = "38", label = "Shoujo"        },
+            { value = "17", label = "Shounen"       },
+            { value = "13", label = "Slice of Life" },
+            { value = "29", label = "Smut"          },
+            { value = "42", label = "Sports"        },
+            { value = "18", label = "Supernatural"  },
+            { value = "58", label = "System"        },
+            { value = "32", label = "Tragedy"       },
+            { value = "31", label = "Wuxia"         },
+            { value = "23", label = "Xianxia"       },
+            { value = "22", label = "Xuanhuan"      },
+            { value = "14", label = "Yaoi"          },
+            { value = "62", label = "Yuri"          },
+        }
+    })
+
+    local genreFilter = filters[#filters]
+    for _, g in ipairs(config.genresExtra or {}) do
+        table.insert(genreFilter.options, g)
+    end
+
+    return filters
 end
 
 -- ── Filtered catalog ────────────────────────────────────────────────
@@ -469,8 +521,29 @@ function M.getCatalogFiltered(config, index, filters)
         .. "&rating=" .. rating
         .. "&status=" .. status
         .. "&sort="   .. sort
-        .. "&totalchapter=" .. url_encode(chapters)
         .. "&page="   .. tostring(page)
+
+    -- 3.62 sites replaced the totalchapter preset with a chapter_min/max
+    -- range (the old param is silently ignored there); the slider tops out
+    -- at 15000, so larger "no upper bound" presets are clamped.
+    if config.chapterRange then
+        local minCh, maxCh = chapters:match("^(%d+),(%d+)$")
+        if minCh then
+            if tonumber(maxCh) > 15000 then maxCh = "15000" end
+            url = url .. "&chapter_min=" .. minCh .. "&chapter_max=" .. maxCh
+        end
+    else
+        url = url .. "&totalchapter=" .. url_encode(chapters)
+    end
+
+    local contentRating = filters["content_rating"]
+    if contentRating and contentRating ~= "-1" then
+        url = url .. "&content_rating=" .. contentRating
+    end
+    local lastUpdated = filters["last_updated"]
+    if lastUpdated and lastUpdated ~= "-1" then
+        url = url .. "&latest_release_date=" .. lastUpdated
+    end
 
     for _, v in ipairs(languages) do url = url .. "&country_id[]=" .. v end
     for _, v in ipairs(genres)    do url = url .. "&categories[]=" .. v end

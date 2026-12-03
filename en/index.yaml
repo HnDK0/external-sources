@@ -144,7 +144,7 @@ sources:
     requires: ["urls", "catalog", "meta"]
   - id: "novelfire"
     name: "NovelFire"
-    version: "1.1.0"
+    version: "1.1.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/novelfire.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelfire.png"
     language: "en"
@@ -186,7 +186,7 @@ sources:
     requires: ["urls", "catalog", "content", "fetch", "meta"]
   - id: "novelphoenix"
     name: "Novel Phoenix"
-    version: "1.1.0"
+    version: "1.1.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/novelphoenix.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelphoenix.png"
     language: "en"

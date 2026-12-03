@@ -4,7 +4,7 @@
 -- the family config and the wrappers.
 id       = "novelfire"
 name     = "NovelFire"
-version  = "1.1.0"
+version  = "1.1.1"
 baseUrl  = "https://novelfire.net"
 language = "en"
 icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelfire.png"
