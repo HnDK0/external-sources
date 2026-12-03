@@ -4,7 +4,7 @@ name         = "Rawkuma"
 version      = "1.0.0"
 baseUrl      = "https://rawkuma.net"
 language     = "ja"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/rawkuma.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/rawkuma.png"
 content_type = "manga"
 -- Обложки лежат на rawkuma.net/wp-content/uploads и отдаются только с
 -- same-site Referer (иначе CF / hotlink-защита → 403). Картинки глав — на

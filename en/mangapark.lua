@@ -3,7 +3,7 @@ name     = "MangaPark"
 version  = "1.0.0"
 baseUrl  = "https://mangapark.cc"
 language = "en"
-icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/mangapark.png"
+icon     = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/mangapark.png"
 content_type = "manga"
 search_filters = true
 
