@@ -106,6 +106,14 @@ sources:
     language: "en"
     content_type: "manga"
     requires: ["urls", "catalog", "fetch", "meta"]
+  - id: "mangapark"
+    name: "MangaPark"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/mangapark.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/mangapark.png"
+    language: "en"
+    content_type: "manga"
+    requires: ["urls", "fetch", "catalog", "meta"]
   - id: "mvlempyr.com"
     name: "MVLEMPYR"
     version: "1.0.8"
