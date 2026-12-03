@@ -83,6 +83,14 @@ sources:
     language: "en"
     content_type: "manga"
     requires: ["catalog"]
+  - id: "kagane"
+    name: "Kagane"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/kagane.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/kagane.png"
+    language: "en"
+    content_type: "manga"
+    requires: ["catalog", "meta"]
   - id: "lunoxscans"
     name: "Lunox Novels"
     version: "1.0.1"
