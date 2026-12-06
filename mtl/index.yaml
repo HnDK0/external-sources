@@ -17,7 +17,7 @@ sources:
     requires: ["urls", "content", "fetch", "catalog", "meta"]
   - id: "tomatomtl"
     name: "TomatoMTL"
-    version: "1.1.1"
+    version: "1.1.2"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/mtl/tomatomtl.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/tomatomtl.png"
     language: "Mtl"

@@ -5,7 +5,7 @@
 -- ── Metadata ───────────────────────────────────────────────────────────────
 id = "tomatomtl"
 name = "TomatoMTL"
-version = "1.1.1"
+version = "1.1.2"
 baseUrl = "https://tomatomtl.com"
 language = "MTL"
 icon = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/tomatomtl.png"
@@ -41,6 +41,11 @@ local function lib(id)
     return require_lib(id)
 end
 
+-- Anubis на tomatomtl.com выдаёт bot-check только браузерному UA. Плагин его
+-- не обходит: движок сам считает PoW и делает pass-challenge тем же UA, а
+-- дальше шлёт cookie `techaro.lol-anubis-auth-*` (живёт неделю, привязана к IP
+-- и правилу). Поэтому здесь остаётся UA движка по умолчанию — один и тот же
+-- для http_get и для скрытого WebView, иначе cookie не примут.
 -- кэш HTML страниц книг — fetch.page (сессионный кэш по URL)
 local function fetchPage(url) return lib("fetch").page(url) end
 
@@ -65,6 +70,8 @@ end
 -- Потолок пачки — по РАЗМЕРУ закодированного URL: сайт/движок тянет до 8к
 -- символов, режем на 7000 с запасом. Число строк в пачке плавающее.
 local NAMES_CHUNK_CHARS = 7000
+-- Потолок чанка перевода самого текста (байты)
+local TRANSLATE_CHUNK_SIZE = 4500
 
 -- Google Translate (публичный ключ/URL с сайта tomatomtl.com)
 local function translateGoogleUrl(chunk)
@@ -84,6 +91,25 @@ local function translateGoogle(chunk)
         return nil
     end
     return data.translation
+end
+
+-- Режет текст по TRANSLATE_CHUNK_SIZE байт, не разрывая UTF-8 символ
+-- (китайский = 3 байта: байт продолжения 0x80..0xBF откатываем).
+-- nil, если хоть один чанк не перевёлся.
+local function translateLong(text, translateFn)
+    local out = {}
+    local pos = 1
+    while pos <= #text do
+        local last = math.min(pos + TRANSLATE_CHUNK_SIZE - 1, #text)
+        while last > pos and last < #text and string.byte(text, last + 1) >= 128 and string.byte(text, last + 1) <= 191 do
+            last = last - 1
+        end
+        local t = translateFn(text:sub(pos, last))
+        if not t then return nil end
+        out[#out + 1] = t
+        pos = last + 1
+    end
+    return table.concat(out, "\n")
 end
 
 -- Разбор маркеров [i] по ВСЕМУ ответу, а не построчно: google склеивает
@@ -721,6 +747,24 @@ function getBookDescription(bookUrl)
     ensureEngine()
     local body = fetchPage(bookUrl)
     if not body then return nil end
+    -- Синопсис отдаётся только inline-скриптом (const description = "..."):
+    -- в разметке #description — skeleton-заглушки, а meta[name=description] —
+    -- SEO-текст ("Explore and read <title> through TomatoMTL..."). Строка — JS-литерал,
+    -- поэтому разбираем её json_parse: он снимет \uXXXX и \n.
+    -- regex_match отдаёт полное совпадение, поэтому литерал вырезаем из него сами
+    local m = regex_match(body, 'const description\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"')
+    local lit = m[1] and m[1]:match('(".*")')
+    if lit then
+        local obj = json_parse('{"d":' .. lit .. '}')
+        local text = obj and obj.d
+        if text and text ~= "" then
+            text = applyStandardContentTransforms(text)
+            if getMode() ~= "raw" then
+                text = translateLong(text, translateGoogle) or text
+            end
+            if text ~= "" then return text end
+        end
+    end
     local desc = html_attr(body, "meta[name=description]", "content")
     return desc ~= "" and desc or nil
 end
@@ -848,8 +892,6 @@ end
 
 -- ── Текст главы ─────────────────────────────────────────────────────────────
 
-local TRANSLATE_CHUNK_SIZE = 4500
-
 local function translateCina(chunk)
     local r = http_post("https://cina.tomatomtl.com/translate?token=tomatomtl",
         json_stringify({
@@ -873,7 +915,17 @@ end
 
 function getChapterText(html, url)
     ensureEngine()
-    local uc = html:match('unlock_code%s*=%s*"([^"]+)"')
+    local uc = html and html:match('unlock_code%s*=%s*"([^"]+)"')
+    if not uc and url then
+        -- Плагин не обходит Anubis: после solve движка cookie
+        -- `techaro.lol-anubis-auth-*` уже в jar, поэтому повторный запрос тем
+        -- же UA отдаёт реальную страницу, если первый html пришёл раньше.
+        local r = http_get(url, { timeout = 15000 })
+        if r.success then
+            html = r.body
+            uc = html:match('unlock_code%s*=%s*"([^"]+)"')
+        end
+    end
     if not uc then
         show_error("Chapter load error", "Unable to find the decryption key on the page.")
         return nil
@@ -947,30 +999,12 @@ function getChapterText(html, url)
 
     local translate = (mode == "cina") and translateCina or translateGoogle
 
-    -- Чанкинг по ~4500 байт, но НЕ разрезая UTF-8 символы (китайский = 3 байта):
-    -- если байт сразу за границей — продолжение символа (0x80..0xBF), откатываемся.
-    local chunks = {}
-    local pos = 1
-    while pos <= #text do
-        local last = math.min(pos + TRANSLATE_CHUNK_SIZE - 1, #text)
-        while last > pos and last < #text and string.byte(text, last + 1) >= 128 and string.byte(text, last + 1) <= 191 do
-            last = last - 1
-        end
-        chunks[#chunks + 1] = text:sub(pos, last)
-        pos = last + 1
+    local translated = translateLong(text, translate)
+    if not translated then
+        -- Не маскируем сбой: пользователь выбрал перевод и ждёт результат
+        show_error("Translation failed",
+            "Translation failed. Switch to Raw mode or use the built-in translator.")
+        return nil
     end
-
-    local results = {}
-    for _, chunk in ipairs(chunks) do
-        local translated = translate(chunk)
-        if translated then
-            results[#results + 1] = translated
-        else
-            -- Не маскируем сбой: пользователь выбрал перевод и ждёт результат
-            show_error("Translation failed",
-                "Translation failed. Switch to Raw mode or use the built-in translator.")
-            return nil
-        end
-    end
-    return table.concat(results, "\n")
+    return translated
 end
