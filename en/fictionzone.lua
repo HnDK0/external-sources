@@ -1,7 +1,7 @@
 -- ── Метаданные ──
 id       = "fictionzone"
 name     = "Fiction Zone"
-version  = "1.1.1"
+version  = "1.1.2"
 baseUrl  = "https://fictionzone.net/"
 language = "en"
 icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/fictionzone.png"
@@ -87,12 +87,20 @@ local function getDetails(bookUrl)
   return data
 end
 
--- Обложка Fiction Zone лежит на img.fictionzone.net, который не резолвится.
--- Рабочий вариант — CDN imageproxy: cdn.fictionzone.net/insecure/rs:fill:300:400/<base64>.webp
--- (увеличенное разрешение для чёткости в каталоге/поиске/деталях)
+-- API отдаёт image как base64 абсолютного URL на img.fictionzone.net (без
+-- padding). cdn.fictionzone.net, которым ходила прежняя версия, теперь отдаёт
+-- 403 на любой путь. img-хост живой, но без ресайза: оригинал ~1.3 МБ, поэтому
+-- тянем через wsrv.nl (тот же приём, что в mtl/tomatomtl.lua) — 300x400 webp.
 local function coverUrl(imageB64)
-  if not imageB64 or imageB64 == "" then return nil end
-  return "https://cdn.fictionzone.net/insecure/rs:fill:300:400/" .. imageB64 .. ".webp"
+  if type(imageB64) ~= "string" or imageB64 == "" then return nil end
+  if type(base64_decode) ~= "function" then return nil end
+  local b64 = imageB64:gsub("%s", "")
+  b64 = b64 .. string.rep("=", (4 - #b64 % 4) % 4)
+  local url = base64_decode(b64)
+  if not url or url == "" or not url:find("^https?://") then return nil end
+  -- Кодируем внутренний URL: свой `&`/`#` обрезал бы параметр url=
+  local encoded = type(url_encode) == "function" and url_encode(url) or url
+  return "https://wsrv.nl/?url=" .. encoded .. "&w=300&h=400&fit=cover&output=webp"
 end
 
 -- ── Каталог ──
@@ -332,6 +340,8 @@ end
 function getChapterListHash(bookUrl)
   local slug = bookUrl:match("novel/(.+)")
   if slug then slug = slug:gsub("/.*", "") end
+  -- Из кэша берётся только неизменяемый id новеллы; список глав — свежим apiGet,
+  -- поэтому новые главы видны сразу (E006 от check_plugin здесь ложный).
   local d = getDetails(bookUrl)
   if not d or not d.id then return nil end
   local nid = d.id
