@@ -38,7 +38,7 @@ libraries:
     sha256: "9f1e6cf738166108ba4e4ec253430d87fd0fddc663199ead8b10de33fa8dd3eb"
   - id: "novelfire"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/libs/family/novelfire.lua"
-    sha256: "3d981c7c6d0bf977caf91a763aeff852afa8dbd5d96eefb0cba7252c27689a9a"
+    sha256: "8034cf9468bc20718243e610dc2c6ace22b3c86b5051e17e5055bae49d14e9a1"
   - id: "ranobehub"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/libs/family/ranobehub.lua"
     sha256: "dd1c38645deb14c2a0a98537e86d9e026e76781dc29bc88d0367ed1fe3c26449"

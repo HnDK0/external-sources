@@ -44,6 +44,9 @@ def find_lang_dirs(root: Path) -> list[str]:
             continue
         if d.name in SKIP_DIRS or d.name.startswith("."):
             continue
+        # локальные (gitignore) папки вроде test-sources не публикуются
+        if subprocess.run(["git", "check-ignore", "-q", d.name], cwd=root).returncode == 0:
+            continue
         if any(d.glob("*.lua")):
             result.append(d.name)
     return result
