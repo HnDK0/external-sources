@@ -1,40 +1,32 @@
--- ── Metadatos ─────────────────────────────────────────────────────────────────
--- Ranobes (ranobes.net) — novelas web traducidas al inglés. Motor DLE + módulo DLE Filter.
---   Catálogo : /updates/ = "últimas actualizaciones" (17 filas por página, ~26 páginas). Cada fila
---              apunta al CAPÍTULO; la URL de la novela se deriva de la del capítulo:
---              /<slug>-<id>/<cap>.html  →  /novels/<id>-<slug>.html
---   Listados : /novels/ y /f/<filtros>/  → article.shortstory (10 por página, 400+ páginas)
---   Búsqueda : filtro l.title (el /search/ nativo se llena por JS y no trae resultados en el HTML)
---   Filtros  : /f/clave=valor/…/sort=date/order=desc  (formato copiado de una URL real del sitio)
---   Ficha    : /novels/<id>-<slug>.html
---   Capítulos: /chapters/<id>/page/N/ → window.__DATA__ (JSON), 25 por página, el más nuevo primero
---   Texto    : #arrticle (<p> + bloques de publicidad .free-support-top)
--- El sitio tiene espejos (ranobes.net / ranobes.top): todas las URLs se normalizan a baseUrl.
+-- ── Metadata ──────────────────────────────────────────────────────────────────
+-- Ranobes (ranobes.net) — English-translated web novels. DLE engine + DLE Filter module.
+--   Catalog  : /novels/ = newest novels first (10 per page, 400+ pages) with cover and rating
+--   Search   : the l.title filter (the native /search/ is filled by JS and ships no results)
+--   Filters  : /f/key=value/…/sort=date/order=desc  (format copied from a real site URL)
+--   Book page: /novels/<id>-<slug>.html
+--   Chapters : /chapters/<id>/page/N/ → window.__DATA__ (JSON), newest first
+--   Text     : #arrticle (<p> + .free-support-top ad blocks)
+-- Mirrors (ranobes.net / ranobes.top) exist: every URL is normalised to baseUrl.
 --
--- Anti-bot del sitio: si marca tu IP por exceso de peticiones ("violation") responde con una página
--- "Security check" (título "Just a moment...", formulario #vb-challenge-form, widget Cloudflare
--- Turnstile). Solo una persona puede resolverla (en un WebView/navegador): el plugin NO intenta saltarla.
--- Con el código de NoveLA a la vista, lo que corresponde hacer desde el plugin es:
---   1) cf_options.trigger_markers: el interceptor de Cloudflare de la app solo reconoce los marcadores de
---      Cloudflare; esta página no los tiene, así que la app nunca abría su WebView y el plugin recibía la
---      página del reto en lugar del capítulo. Con estos marcadores la app lanza su flujo de verificación.
---   2) Si el reto sigue sin resolverse, show_error(…, url): el lector muestra un diálogo con un botón que
---      abre esa URL en el WebView de la app (las cookies se comparten con las peticiones del plugin).
---   3) Espaciar las peticiones propias y no guardar la página del reto como si fuera una ficha o capítulo.
---   4) Ajuste opcional "Chapter list = Lite": no recorre las ~N/25 páginas de capítulos (ver más abajo).
+-- Site anti-bot: the CMS' own captcha (canvas `vb_custom_captcha`; ~40-60 requests per window).
+-- The engine detects it via 503 + Server: ddos-guard and via `cf_options.trigger_markers`; since it
+-- is a human captcha, the solver skips the hidden phase and opens the visible WebView.
+-- The Full chapter list is fetched in batches of 6 pages with 0.8 s between requests.
 id       = "ranobes"
 name     = "Ranobes"
-version  = "1.1.2"
+version  = "1.1.3"
 baseUrl  = "https://ranobes.net"
 language = "en"
 icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/ranobes.png"
 
--- Marcadores del "Security check" propio del sitio (la app los usa para activar su verificación en WebView)
+-- `whitelist = true` disables ALL engine detection (verdict=none): the captcha 503 was returned as
+-- content and the reader never offered to solve it. Trigger markers make the engine recognise the
+-- site's own captcha (503 without cf_clearance) and open the visible WebView.
 cf_options = {
-    trigger_markers = { 'id="vb-challenge-form"', 'name="vb_challenge"' },
+    trigger_markers = { 'vb_custom_captcha', 'vb-custom-captcha', 'vb_challenge' },
 }
 
--- ── Hélpers ───────────────────────────────────────────────────────────────────
+-- ── Helpers ───────────────────────────────────────────────────────────────────
 
 -- Old builds ship no require_lib: keep the plugin loadable (a top-level error
 -- would drop it from the source list) and fail with a visible message on the
@@ -54,39 +46,47 @@ local function absUrl(href)
     return LIB("urls").absUrl(baseUrl, href)
 end
 
--- Los enlaces absolutos de las páginas usan el dominio con que se pidió la página. Se reescriben
--- al dominio del plugin para que la identidad de un libro (su URL) no cambie según el espejo.
+-- Absolute links take the domain the page was served from. They are rewritten to the plugin domain
+-- so a book's identity (its URL) does not change with the mirror.
 local function toBase(u)
     if not u or u == "" then return "" end
     return (regex_replace(absUrl(u), "^https?://(?:www\\.)?ranobes\\.[a-z]+", baseUrl))
 end
 
--- Milisegundos actuales (si el motor devolviera segundos se convierten)
+-- Current milliseconds (seconds are converted if the engine ever returns them)
 local function nowMs()
     local t = os_time()
     if t < 100000000000 then t = t * 1000 end
     return t
 end
 
--- Ritmo de peticiones: al menos MIN_GAP_MS entre dos peticiones propias del plugin (listados, fichas,
--- páginas de capítulos). Cargar los capítulos de una novela larga son decenas de páginas seguidas, que
--- es justo lo que dispara el anti-bot del sitio.
-local MIN_GAP_MS = 800
+-- Request pacing. Measured against the site: the ceiling is the number of requests per window
+-- (~63 pages at 0.8 s; page 64 already gets the image captcha), not time; a pause does not reset
+-- it (the captcha does not clear on its own, not even with a fresh browser_check). The Full list is
+-- fetched in batches of 6 pages with FULL_REQUEST_GAP_MS between requests; every other request uses
+-- MIN_GAP_MS and honours Retry-After on 429/503.
+local MIN_GAP_MS = 1500
+local FULL_REQUEST_GAP_MS = 800
+local FULL_BURST_CHUNK = 6
 local _lastReq = 0
-local function throttle()
-    local wait = MIN_GAP_MS - (nowMs() - _lastReq)
+local function throttle(gapMs)
+    local gap = gapMs or MIN_GAP_MS
+    local wait = gap - (nowMs() - _lastReq)
     if wait > 0 then sleep(math.floor(wait)) end
     _lastReq = nowMs()
 end
 
--- ¿Es la página "Security check" del sitio? (formulario del reto y su token oculto)
+-- Is this the site's challenge page? The real one has no #vb-challenge-form (old comment):
+-- it is "Just a moment..." with browser_check=v1:<ts>.<hmac>, the vb_ok cookie and a canvas captcha.
 local function isSecurityCheck(body)
     if not body or body == "" then return false end
-    return body:find('id="vb-challenge-form"', 1, true) ~= nil
-        or body:find('name="vb_challenge"', 1, true) ~= nil
+    return body:find("vb-challenge-form", 1, true) ~= nil
+        or body:find("vb_challenge", 1, true) ~= nil
+        or body:find("vb-custom-captcha", 1, true) ~= nil
+        or body:find("browser_check=v1:", 1, true) ~= nil
 end
 
--- Si el bypass de la app no pudo con el reto, http_get devuelve code = -1 y el mensaje de la excepción
+-- If the app's bypass could not clear the challenge, http_get returns code = -1 with the exception message
 local function bypassFailed(r)
     return r ~= nil and r.code == -1
         and tostring(r.body or ""):lower():find("cloudflare verification failed", 1, true) ~= nil
@@ -96,37 +96,80 @@ local function isChallenge(r)
     return r ~= nil and (isSecurityCheck(r.body) or bypassFailed(r))
 end
 
--- URL del último reto visto durante la llamada en curso. Los puntos de entrada que el motor revisa
--- (catálogo, parsePage, getChapterText) lo convierten en un diálogo con botón al WebView.
+-- The engine reports an unsolved challenge as a table {success=false, errorType=...}: the body is the
+-- exception message, not the page, so the body markers never match it.
+local function isChallengeResult(r)
+    return isChallenge(r) or (r ~= nil and r.errorType == "CfChallengeRequired")
+end
+
+-- Case-insensitive header lookup: the engine hands r.headers over exactly as received.
+local function headerOf(r, name)
+    local h = r and r.headers
+    if type(h) ~= "table" then return nil end
+    for k, v in pairs(h) do
+        if tostring(k):lower() == name then return tostring(v) end
+    end
+    return nil
+end
+
+-- A 429 carries Retry-After with a real countdown (64→50→35→19→200): sleeping less only burns
+-- requests and escalates to the captcha; sleeping that and retrying leaves the site at 200.
+local MAX_WAIT_MS = 70000   -- a single http_get must stay clear of the engine's 90 s call budget
+local function retryAfterMs(r)
+    local n = tonumber((headerOf(r, "retry-after") or ""):match("%d+"))
+    if n and n > 0 then return math.min(n * 1000, MAX_WAIT_MS) end
+    return 15000
+end
+
+-- GET with pacing and a Retry-After wait. A captcha is NEVER retried: a human solves it
+-- (finishCall opens the URL in the WebView) and the next call reuses the stored vb_ok cookie.
+local function httpGet(url, gapMs)
+    local r
+    for attempt = 1, 3 do
+        throttle(gapMs)
+        r = http_get(url)
+        if isSecurityCheck(r.body) then return r end
+        if r.success then return r end
+        if r.code ~= 429 and r.code ~= 503 then return r end
+        local wait = retryAfterMs(r)
+        log_info("ranobes: HTTP " .. tostring(r.code) .. " on " .. url .. " — waiting " .. wait .. " ms")
+        sleep(wait)
+    end
+    return r
+end
+
+-- URL of the last challenge seen during the current call. The entry points the engine checks
+-- (catalog, parsePage, getChapterText) turn it into a dialog with a button to the WebView.
 local _challengeUrl = nil
 
-local CHALLENGE_TITLE = "Ranobes — Security check"
-local CHALLENGE_TEXT  = "Ranobes pidió una verificación (Security check / Turnstile) para tu IP.\n\n"
-    .. "Pulsa «Open», resuélvela en el WebView (incluido el botón «I'm not a robot.») y vuelve a intentarlo. "
-    .. "Si reaparece enseguida, espera unos minutos: el sitio limita las peticiones por IP."
+local CHALLENGE_TITLE = "Ranobes — captcha"
+local CHALLENGE_TEXT  = "Ranobes wants its captcha for your IP: the site counts requests per window"
+    .. " (~40) and blocks for several minutes once you pass it (it sends Retry-After: 60; in practice it lasts longer).\n\n"
+    .. "Tap «Open», solve it in the WebView (the vb_ok cookie is kept) and try again. "
+    .. "If you would rather not solve it: do not keep retrying during the wait (that extends the block), "
+    .. "wait 5 minutes and try again."
 
 local function reportSecurityCheck(url)
     _challengeUrl = url
-    log_error("ranobes: el sitio pidió su 'Security check' (Turnstile) en " .. tostring(url)
-        .. " — resuélvelo una vez en el WebView/navegador y reintenta; si sigue, espera unos minutos")
+    log_error("ranobes: site captcha at " .. tostring(url)
+        .. " — solve it once in the WebView or wait ~5 minutes")
 end
 
 local function beginCall() _challengeUrl = nil end
 
 local function finishCall()
-    if _challengeUrl then
-        show_error(CHALLENGE_TITLE, CHALLENGE_TEXT, _challengeUrl)
-        _challengeUrl = nil
-    end
+    if not _challengeUrl then return end
+    local url = _challengeUrl
+    _challengeUrl = nil
+    show_error(CHALLENGE_TITLE, CHALLENGE_TEXT, url)
 end
 
--- Caché de la ficha (título/portada/descripción/géneros/estado/rating). NUNCA para capítulos.
+-- Book page cache (title/cover/description/genres/status/rating). NEVER for chapters.
 local _pageCache = {}
 local function fetchPage(url)
     if _pageCache[url] then return _pageCache[url] end
-    throttle()
-    local r = http_get(url)
-    if isChallenge(r) then
+    local r = httpGet(url)
+    if isChallengeResult(r) then
         reportSecurityCheck(url)
         return nil
     end
@@ -137,19 +180,19 @@ local function fetchPage(url)
     return nil
 end
 
--- id numérico de la novela: /novels/1207224-my-strange-life-role-playing-game.html → 1207224
+-- numeric novel id: /novels/1207224-my-strange-life-role-playing-game.html → 1207224
 local function bookIdOf(bookUrl)
     local s = tostring(bookUrl or "")
     return s:match("/novels/(%d+)%-") or s:match("/novels/(%d+)")
 end
 
--- Codifica un valor para un segmento de ruta (espacios como %20, nunca "+")
+-- Encode a value for a path segment (spaces as %20, never "+")
 local function enc(v)
     -- path-segment encoding on top of the shared catalog lib (space as %20)
     return (tostring(LIB("catalog").urlEncode(tostring(v))):gsub("%+", "%%20"))
 end
 
--- Portada guardada como estilo: style="background-image: url(https://…/x.webp);"
+-- Cover stored as a style: style="background-image: url(https://…/x.webp);"
 local function coverFromStyle(style)
     if not style or style == "" then return "" end
     local u = style:match("url%(%s*['\"]?([^'\")%s]+)")
@@ -157,7 +200,7 @@ local function coverFromStyle(style)
     return toBase(u)
 end
 
--- ── Limpieza de texto ─────────────────────────────────────────────────────────
+-- ── Text cleanup ─────────────────────────────────────────────────────────────
 
 local function applyStandardContentTransforms(text)
     if not text or text == "" then return "" end
@@ -166,7 +209,7 @@ local function applyStandardContentTransforms(text)
     local domain = baseUrl:gsub("https?://", ""):gsub("^www%.", ""):gsub("/$", "")
     text = regex_replace(text, "(?i)" .. domain .. ".*?\\n", "")
     text = regex_replace(text, "(?i)\\A[\\s\\p{Z}\\uFEFF]*((Chapter\\s+\\d+)[^\\n\\r]*[\\n\\r\\s]*)+", "")
-    -- Créditos tipo "Translator: X" (con los dos puntos: sin ellos se borraría prosa legítima)
+    -- Credits like "Translator: X" (the colon matters: without it legitimate prose would be cut)
     text = regex_replace(text, "(?im)^\\s*(Translator|Editor|Proofreader)\\s*:[^\\n\\r]{0,70}(\\r?\\n|$)", "")
     text = regex_replace(text, "\\n{3,}", "\n\n")
     return string_trim(text)
@@ -180,41 +223,22 @@ local function cleanDescription(text)
     return string_trim(text)
 end
 
--- ── Tarjetas de listado ───────────────────────────────────────────────────────
+-- ── Listing cards ─────────────────────────────────────────────────────────────
 
--- ¿hay página siguiente? En la barra de navegación de DLE la flecha solo es un enlace si existe.
+-- Is there a next page? In the DLE pagination bar the arrow is a link only when one exists.
 local function hasNextLink(body)
     return html_select_first(body, ".page_next a[href]") ~= nil
 end
 
--- /updates/: cada fila enlaza a un CAPÍTULO. Se deriva la URL de la novela.
-local function novelUrlFromChapterUrl(u)
-    local slug, id = tostring(u or ""):match("/([^/]+)%-(%d+)/%d+%.html")
-    if not slug or not id then return nil end
-    return baseUrl .. "/novels/" .. id .. "-" .. slug .. ".html"
+-- The cover is an <img src> in listings and a style="background-image: url(…)" on the book page.
+local function coverFrom(fragment)
+    local u = html_attr(fragment, "img.cover__img", "src") or html_attr(fragment, "img", "src") or ""
+    if u == "" then u = coverFromStyle(html_attr(fragment, "figure.cover", "style")) end
+    if u == "" then u = coverFromStyle(html_attr(fragment, "i.cover", "style")) end
+    return u ~= "" and toBase(u) or ""
 end
 
-local function parseUpdates(body)
-    local items, seen = {}, {}
-    for _, row in ipairs(html_select(body, "div.block.story_line")) do
-        local a = html_select_first(row.html, "a[href]")
-        local t = html_select_first(row.html, "h3")
-        if a and t then
-            local url = novelUrlFromChapterUrl(toBase(a.href))
-            local title = string_clean(t.text)
-            if url and title ~= "" and not seen[url] then
-                seen[url] = true
-                local item = { title = title, url = url }
-                local cover = coverFromStyle(html_attr(row.html, "i.cover", "style"))
-                if cover ~= "" then item.cover = cover end
-                table.insert(items, item)
-            end
-        end
-    end
-    return items
-end
-
--- /novels/, /f/…, /search/…: article.shortstory con el título en h2.title a
+-- /novels/, /f/…, /search/…: article.shortstory with the title in h2.title a
 local function parseArticles(body)
     local cards = html_select(body, "article.shortstory")
     if #cards == 0 then cards = html_select(body, "article.block.story") end
@@ -224,13 +248,13 @@ local function parseArticles(body)
         local a = html_select_first(card.html, ".title a[href]")
         if a then
             local url = toBase(a.href)
-            -- solo fichas de novela (/novels/<id>-<slug>.html)
+            -- only novel pages (/novels/<id>-<slug>.html)
             if url:match("/novels/%d+%-") and not seen[url] then
                 local title = string_clean(a.text)
                 if title ~= "" then
                     seen[url] = true
                     local item = { title = title, url = url }
-                    local cover = coverFromStyle(html_attr(card.html, "figure.cover", "style"))
+                    local cover = coverFrom(card.html)
                     if cover ~= "" then item.cover = cover end
                     local r = html_select_first(card.html, ".rate-drop strong")
                     local rating = r and string_clean(r.text) or ""
@@ -243,23 +267,22 @@ local function parseArticles(body)
     return items
 end
 
--- Descarga una página de listado y la parsea con `parser`. La página fuera de rango (404) es el fin.
+-- Fetch a listing page and parse it with `parser`. An out-of-range page (404) is the end.
 local function fetchList(url, parser)
-    throttle()
-    local r = http_get(url)
-    if isChallenge(r) then
+    local r = httpGet(url)
+    if isChallengeResult(r) then
         reportSecurityCheck(url)
         return { items = {}, hasNext = false }
     end
     if not r.success then
         if r.code ~= 404 then
-            log_error("ranobes: HTTP " .. tostring(r.code) .. " en " .. url)
+            log_error("ranobes: HTTP " .. tostring(r.code) .. " on " .. url)
         end
         return { items = {}, hasNext = false }
     end
     local items = parser(r.body)
     if #items == 0 then
-        log_info("ranobes: 0 resultados en " .. url .. " (body=" .. #r.body .. " bytes)")
+        log_info("ranobes: 0 results on " .. url .. " (body=" .. #r.body .. " bytes)")
     end
     -- shared "#items > 0" half + the site's own DLE nav-arrow check
     return { items = items, hasNext = (LIB("catalog").hasNextPage(items) and hasNextLink(r.body)) }
@@ -270,34 +293,24 @@ local function pagePath(base, page)
     return base
 end
 
--- ── Catálogo ──────────────────────────────────────────────────────────────────
--- Al abrir: últimas actualizaciones (/updates/). Si esa página no diera nada se usa el
--- catálogo completo (/novels/, novelas nuevas primero).
-
-local function catalogListImpl(index)
-    local page = LIB("catalog").nextIndex(index)
-    local res = fetchList(pagePath(baseUrl .. "/updates/", page), parseUpdates)
-    -- con el reto activo no tiene sentido probar otra página: es el mismo bloqueo
-    if #res.items > 0 or page > 1 or _challengeUrl then return res end
-
-    log_info("ranobes: /updates/ no dio filas; se usa /novels/")
-    return fetchList(baseUrl .. "/novels/", parseArticles)
-end
+-- ── Catalog ───────────────────────────────────────────────────────────────────
+-- /novels/ = newest novels first, with cover and rating. (/updates/ was dropped: its rows link to
+-- the chapter and carry no rating, so the catalog showed up without one.)
 
 function getCatalogList(index)
     beginCall()
-    local res = catalogListImpl(index)
+    local res = fetchList(pagePath(baseUrl .. "/novels/", LIB("catalog").nextIndex(index)), parseArticles)
     finishCall()
     return res
 end
 
--- ── Filtros: URL del módulo DLE Filter ────────────────────────────────────────
--- Formato real copiado del sitio:
+-- ── Filters: DLE Filter module URL ────────────────────────────────────────────
+-- Real format copied from the site:
 --   /f/b.languages=English/g.translater=1/n.events=Harem/n.genre=Adult/v.genre=Yaoi/
 --      v.languages=Korean%2CJapanese/sort=date/order=desc
--- Prefijos: n.=incluir, v.=excluir, b.=idiomas (incluir), f.=desde, t.=hasta, l.=contiene,
--- g.=casilla (1). Varios valores de una clave van separados por %2C. El orden "a;b" del
--- formulario se parte en sort=a/order=b. La página N va al final: …/page/N/
+-- Prefixes: n.=include, v.=exclude, b.=languages (include), f.=from, t.=to, l.=contains,
+-- g.=checkbox (1). Several values of one key are separated by %2C. The form's "a;b" order is
+-- split into sort=a/order=b. Page N goes last: …/page/N/
 
 local DEFAULT_SORT = "date;desc"
 
@@ -307,7 +320,7 @@ local function csv(values)
     return table.concat(out, "%2C")
 end
 
--- specs: { {key, valueString}, … } ya en el orden alfabético que usa el sitio; sort = "a;b"
+-- specs: { {key, valueString}, … } already in the alphabetical order the site uses; sort = "a;b"
 local function buildFilterUrl(specs, sort, page)
     local segs = {}
     for _, kv in ipairs(specs) do
@@ -329,12 +342,12 @@ local function buildFilterUrl(specs, sort, page)
     return url
 end
 
--- ── Búsqueda ──────────────────────────────────────────────────────────────────
--- El buscador nativo del sitio (/search/<consulta>/) carga sus resultados por JavaScript: el
--- HTML llega con "found 0 novels" y nada más, así que no sirve desde el plugin. Se usa el filtro
--- "Novel title must contain" (l.title) del catálogo, que sí devuelve la lista ya armada en el
--- HTML y con las mismas tarjetas. Busca la frase completa dentro del título (no palabras sueltas
--- en cualquier orden) y ordena por popularidad para que lo más conocido salga primero.
+-- ── Search ────────────────────────────────────────────────────────────────────
+-- The native search (/search/<query>/) fills its results with JavaScript: the HTML arrives with
+-- "found 0 novels" and nothing else, so it is useless from a plugin. The catalog's
+-- "Novel title must contain" filter (l.title) is used instead: it returns the list already built in
+-- the HTML with the same cards. It matches the whole phrase inside the title (not loose words in
+-- any order) and sorts by popularity so the best-known results come first.
 
 local SEARCH_SORT = "news_read;desc"
 
@@ -348,13 +361,13 @@ function getCatalogSearch(index, query)
     return res
 end
 
--- ── Detalles del libro ────────────────────────────────────────────────────────
+-- ── Book details ──────────────────────────────────────────────────────────────
 
 function getBookTitle(bookUrl)
     local body = fetchPage(bookUrl)
     if not body then return nil end
 
-    -- el h1 lleva un subtítulo (título original) y un separador oculto: fuera
+    -- the h1 carries a subtitle (original title) and a hidden separator: drop both
     local h1 = html_select_first(body, "h1.title")
     if h1 then
         local t = string_clean(html_text(html_remove(h1.html, ".subtitle", "[hidden]")))
@@ -375,7 +388,7 @@ function getBookCoverImageUrl(bookUrl)
     return cover ~= "" and cover or nil
 end
 
--- La sinopsis trae al final un pie "WebNovels and Books · <categoría>" (span.grey) que no es parte del texto.
+-- The synopsis ends with a "WebNovels and Books · <category>" footer (span.grey) that is not part of the text.
 function getBookDescription(bookUrl)
     local body = fetchPage(bookUrl)
     if not body then return nil end
@@ -412,7 +425,7 @@ function getBookRating(bookUrl)
     return rating
 end
 
--- Estado en el original (fila "Status in COO": Ongoing / Completed / Hiatus / Dropped)
+-- Original status ("Status in COO" row: Ongoing / Completed / Hiatus / Dropped)
 function getBookStatus(bookUrl)
     local body = fetchPage(bookUrl)
     if not body then return nil end
@@ -425,7 +438,7 @@ function getBookStatus(bookUrl)
     return nil
 end
 
--- Autor(es): fila "Authors:" de la ficha (los nombres van en enlaces separados por comas)
+-- Author(s): the "Authors:" row (names sit in comma-separated links)
 function getBookAuthor(bookUrl)
     local body = fetchPage(bookUrl)
     if not body then return nil end
@@ -442,7 +455,7 @@ function getBookAuthor(bookUrl)
     return nil
 end
 
--- Filas de la ficha que no tienen función propia del motor: van a BookMeta.extras (extensión MiruTime)
+-- Book-page rows without a getter of their own go to BookMeta.extras (MiruTime extension)
 function getBookExtras(bookUrl)
     local body = fetchPage(bookUrl)
     if not body then return {} end
@@ -471,15 +484,15 @@ function getBookExtras(bookUrl)
     return extras
 end
 
--- ── Capítulos ─────────────────────────────────────────────────────────────────
--- /chapters/<id>/ (y /chapters/<id>/page/N/) embebe el JSON de los capítulos en
--- <script id="chapters-data"> (y window.__DATA__, que ahora es un JSON.parse de ese bloque): { chapters:[…],
--- pages_count, count_all, limit:25, … } con el capítulo MÁS NUEVO primero. La página 1 del sitio = los 25
--- más nuevos. El motor quiere la página 1 = los más VIEJOS, así que parsePage invierte páginas y orden interno.
+-- ── Chapters ──────────────────────────────────────────────────────────────────
+-- /chapters/<id>/ (and /chapters/<id>/page/N/) embeds the chapter JSON in
+-- <script id="chapters-data"> (plus window.__DATA__, now a JSON.parse of that block): { chapters:[…],
+-- pages_count, count_all, … } with the NEWEST chapter first. Site page 1 = the newest ones. The engine
+-- wants page 1 = the OLDEST, so parsePage flips both the page order and the order inside a page.
 
--- JSON de los capítulos. El sitio sirve el bloque <script id="chapters-data">{…}</script> y deja
--- window.__DATA__ como un JSON.parse de ese mismo bloque; las versiones viejas incrustaban el JSON
--- directamente en window.__DATA__ = {…}. Se aceptan las dos formas.
+-- Chapter JSON. The site serves the <script id="chapters-data">{…}</script> block and leaves
+-- window.__DATA__ as a JSON.parse of that same block; older versions embedded the JSON directly in
+-- window.__DATA__ = {…}. Both shapes are accepted.
 local function extractData(body)
     if not body then return nil end
 
@@ -505,7 +518,7 @@ local function extractData(body)
     return ok and type(data) == "table" and data or nil
 end
 
--- Filas { title, url, date } en el orden del sitio (más nuevo primero)
+-- Rows { title, url, date } in site order (newest first)
 local function rowsFromData(data)
     local rows = {}
     if type(data) ~= "table" or type(data.chapters) ~= "table" then return rows end
@@ -526,31 +539,28 @@ local function chaptersUrl(id, sitePage)
     return url
 end
 
--- Una página del sitio → tabla __DATA__ o nil (con un reintento)
+-- One site page → __DATA__ table or nil (httpGet already paces and honours Retry-After)
 local function fetchChapterData(id, sitePage)
     local url = chaptersUrl(id, sitePage)
-    for attempt = 1, 2 do
-        throttle()
-        local r = http_get(url)
-        if isChallenge(r) then
-            reportSecurityCheck(url)
-            return nil
-        end
-        if r.success then
-            local data = extractData(r.body)
-            if data and type(data.chapters) == "table" then return data end
-            log_error("ranobes: sin window.__DATA__ válido en " .. url)
-            return nil
-        end
-        if r.code == 404 then return nil end
-        log_error("ranobes: HTTP " .. tostring(r.code) .. " en " .. url .. " (intento " .. attempt .. ")")
-        if attempt == 1 then sleep(300) end
+    local r = httpGet(url)
+    if isChallengeResult(r) then
+        reportSecurityCheck(url)
+        return nil
+    end
+    if r.success then
+        local data = extractData(r.body)
+        if data and type(data.chapters) == "table" then return data end
+        log_error("ranobes: no valid window.__DATA__ on " .. url)
+        return nil
+    end
+    if r.code ~= 404 then
+        log_error("ranobes: HTTP " .. tostring(r.code) .. " on " .. url)
     end
     return nil
 end
 
--- Página 1 del sitio + total de páginas, con vida corta (60 s): dentro de una misma pasada del motor
--- el total es estable, y una actualización posterior lo vuelve a leer.
+-- Site page 1 + page count, short-lived (60 s): the total is stable during one engine pass and a
+-- later refresh reads it again.
 local _chCache = {}
 local function firstChapterData(id)
     local entry = _chCache[id]
@@ -577,64 +587,82 @@ local function stripDates(rows)
     return out
 end
 
--- Modo completo: lista real (títulos y URLs del sitio). Es el modo por defecto.
+-- Full mode: the real list (site titles and URLs). Not the default (see Lite below).
+local _fullCache = {}
+
+-- Fetch up to FULL_BURST_CHUNK site pages around `sitePage` (newest to oldest) and cache them: the
+-- engine consumes pages in descending order, so the next parsePage calls come from the cache.
+local function fullPageData(id, sitePage, total, firstData)
+    if sitePage == 1 then return firstData end
+    local cache = _fullCache[id]
+    if not cache or cache.total ~= total then
+        cache = { total = total, bySite = {} }
+        _fullCache[id] = cache
+    end
+    if cache.bySite[sitePage] then return cache.bySite[sitePage] end
+    local last = math.max(1, sitePage - FULL_BURST_CHUNK + 1)
+    local urls, pages = {}, {}
+    for p = sitePage, last, -1 do
+        urls[#urls + 1] = chaptersUrl(id, p)
+        pages[#pages + 1] = p
+    end
+    for i = 1, #urls do
+        local r = httpGet(urls[i], FULL_REQUEST_GAP_MS)
+        if isChallengeResult(r) then
+            reportSecurityCheck(urls[i])
+        elseif r.success then
+            local data = extractData(r.body)
+            if data and type(data.chapters) == "table" then
+                cache.bySite[pages[i]] = data
+            end
+        end
+    end
+    return cache.bySite[sitePage]
+end
+
 local function fullParsePage(bookUrl, page)
     local id = bookIdOf(bookUrl)
     if not id then
-        log_error("ranobes: no pude sacar el id de " .. tostring(bookUrl))
-        return { chapters = {}, totalPages = 1 }
+        log_error("ranobes: could not extract the id from " .. tostring(bookUrl))
+        return nil
     end
-
     local first = firstChapterData(id)
-    if not first then return { chapters = {}, totalPages = 1 } end
+    if not first then return nil end
     local total = first.total
-
-    -- página del motor 1 (más viejos) ↔ última página del sitio
+    -- engine page 1 (oldest) ↔ last site page
     local sitePage = total - page + 1
-    if sitePage < 1 or sitePage > total then return { chapters = {}, totalPages = total } end
-
-    local data = first.data
-    if sitePage > 1 then data = fetchChapterData(id, sitePage) end
-    if not data then return { chapters = {}, totalPages = total } end
-
+    if sitePage < 1 or sitePage > total then return nil end
+    local data = fullPageData(id, sitePage, total, first.data)
+    -- nil, not an empty page: a truncated list would be persisted as complete.
+    if not data then return nil end
     return { chapters = stripDates(reversed(rowsFromData(data))), totalPages = total }
 end
 
--- ── Modo Lite (opcional, ajuste "Chapter list") ───────────────────────────────
--- La lista real exige recorrer ~N/25 páginas del sitio (28 para 692 capítulos; 120+ en novelas largas),
--- y ese volumen es lo que puede hacer saltar el anti-bot. En Lite la lista se fabrica con UNA petición
--- (el total de capítulos): "Chapter 1" … "Chapter N" por posición (1 = el más viejo), y el capítulo real
--- se busca recién al abrirlo. Costes a tener en cuenta:
---   * Títulos simbólicos: la numeración es la POSICIÓN en el sitio, que no siempre coincide con el
---     número del título real (capítulos especiales, "Two in One"…). Al abrir un capítulo, su primera
---     línea muestra el título real.
---   * La app guarda por capítulo una URL única y la descarga ella misma antes de llamar al plugin. Aquí esa
---     URL es interna (un archivo estático del sitio con ?ranobes_lite=<id>-<posición>), de modo que
---     "abrir en el navegador" no lleva al capítulo. Cambiar de modo en un libro ya agregado requiere
---     volver a agregarlo (las URLs de un modo y otro no se mezclan).
---   * Al abrir un capítulo el plugin consulta la página de lista que lo contiene (se cachea, así que leer
---     capítulos seguidos casi no la repite) y luego pide el capítulo real.
+-- ── Lite mode (default, "Chapter list" setting) ───────────────────────────────
+-- The site cuts off with a captcha after ~40 requests in a window, so walking the ~57 pages of a
+-- long novel does not get through. Lite builds the list with ONE request (the chapter count):
+-- "Chapter 1" … "Chapter N" by position (1 = oldest), and the real chapter is resolved on open.
+-- Titles are symbolic (the real one shows when the chapter opens) and the stored URL is internal
+-- (?ranobes_lite=<id>-<position>), so switching modes requires re-adding the book.
 
-local PREF_KEY       = "ranobes_chapter_list"
-local LITE_PAGE_SIZE = 500                                      -- capítulos por "página" virtual de la lista
-local LITE_PATH      = "/templates/Dark/images/favicon.ico"     -- archivo estático que sí existe en el sitio
+local PREF_KEY       = "ranobes_chapter_list_v3"
+local LITE_PAGE_SIZE = 500                                      -- chapters per virtual list "page"
+local LITE_PATH      = "/templates/Dark/images/favicon.ico"     -- static file that really exists on the site
 
 local function liteMode()
-    return get_preference(PREF_KEY) == "lite"
+    return get_preference(PREF_KEY) ~= "full"
 end
 
 function getSettingsSchema()
-    local cur = get_preference(PREF_KEY)
-    if cur ~= "lite" then cur = "full" end
     return {
         {
             key     = PREF_KEY,
             type    = "select",
             label   = "Chapter list (re-add books after changing)",
-            current = cur,
+            current = get_preference(PREF_KEY) == "full" and "full" or "lite",
             options = {
-                { value = "full", label = "Full — real titles (many requests on long novels)" },
-                { value = "lite", label = "Lite — numbered chapters, opened on demand" },
+                { value = "lite", label = "Lite — numbered chapters, opened on demand (1 request)" },
+                { value = "full", label = "Full — real titles (captcha on long novels: ~40 requests/window)" },
             },
         },
     }
@@ -650,7 +678,7 @@ local function parseLiteUrl(u)
     return nil
 end
 
--- Total de capítulos que informa el sitio (count_all); si faltara, se estima con las páginas
+-- Chapter total the site reports (count_all); if missing, it is estimated from the pages
 local function liteCount(data)
     local n = math.floor(tonumber(data and data.count_all) or 0)
     if n > 0 then return n end
@@ -659,10 +687,19 @@ local function liteCount(data)
     return (pages - 1) * 25 + #rows
 end
 
+-- Site pages are NOT uniform: the first carries more chapters than the rest (36 vs 25 in
+-- "I Am the Fated Villain") and the JSON no longer publishes `limit`; the rest is derived from the total.
+local function litePageSize(first, count)
+    local n1 = #((first.data or {}).chapters or {})
+    local pages = math.floor(tonumber(first.data.pages_count) or 1)
+    if pages < 2 or count <= n1 then return math.max(1, count) end
+    return math.max(1, math.ceil((count - n1) / (pages - 1)))
+end
+
 local function liteParsePage(bookUrl, page)
     local id = bookIdOf(bookUrl)
     if not id then
-        log_error("ranobes: no pude sacar el id de " .. tostring(bookUrl))
+        log_error("ranobes: could not extract the id from " .. tostring(bookUrl))
         return { chapters = {}, totalPages = 1 }
     end
     local first = firstChapterData(id)
@@ -679,25 +716,33 @@ local function liteParsePage(bookUrl, page)
     return { chapters = chapters, totalPages = total }
 end
 
--- Páginas de lista ya descargadas, por (libro, total, página): con otro total las posiciones se desplazan
+-- Already fetched list pages, keyed by (book, total, page): another total shifts the positions
 local _lpCache, _lpCount = {}, 0
 
--- Fila { title, url } del capítulo en la posición `pos` (1 = el más viejo), o nil
+-- { title, url } row of the chapter at position `pos` (1 = oldest), or nil
 local function resolveLiteRow(id, pos)
     local first = firstChapterData(id)
     if not first then return nil end
-    local count = liteCount(first.data)
 
     for attempt = 1, 3 do
+        local count = liteCount(first.data)
         if pos < 1 or pos > count then
-            log_error("ranobes: el capítulo " .. pos .. " no existe (el sitio informa " .. count .. ")")
+            log_error("ranobes: chapter " .. pos .. " does not exist (the site reports " .. count .. ")")
             return nil
         end
-        local limit = math.floor(tonumber(first.data.limit) or 25)
-        if limit < 1 then limit = 25 end
-        local idx = count - pos                       -- 0 = el más nuevo
-        local sitePage = math.floor(idx / limit) + 1
-        local inPage = idx % limit + 1
+
+        local n1 = #((first.data or {}).chapters or {})
+        local tail = count - n1                 -- last position that falls on site page 1
+        local sitePage, inPage
+        if pos > tail then
+            sitePage = 1
+            inPage = count - pos + 1            -- page 1 runs newest to oldest
+        else
+            local ps = litePageSize(first, count)
+            local idx = tail - pos              -- 0 = first row of page 2
+            sitePage = 2 + math.floor(idx / ps)
+            inPage = idx % ps + 1
+        end
 
         local data
         if sitePage == 1 then
@@ -714,22 +759,23 @@ local function resolveLiteRow(id, pos)
             end
         end
 
-        if liteCount(data) == count then
+        if liteCount(data) == count and #((data or {}).chapters or {}) >= inPage then
             return rowsFromData(data)[inPage]
         end
-        -- el sitio cambió de total entre la página 1 y esta: releer la página 1 y rehacer la cuenta
+        -- the site changed the total between page 1 and this one: re-read page 1 and recount
         _chCache[id] = nil
         first = firstChapterData(id)
         if not first then return nil end
-        count = liteCount(first.data)
     end
     return nil
 end
 
 function parsePage(bookUrl, page)
     beginCall()
+    local lite = liteMode()
+    log_info("ranobes: chapter list mode " .. (lite and "lite" or "full") .. " (page " .. tostring(page) .. ")")
     local res
-    if liteMode() then
+    if lite then
         res = liteParsePage(bookUrl, page)
     else
         res = fullParsePage(bookUrl, page)
@@ -738,7 +784,7 @@ function parsePage(bookUrl, page)
     return res
 end
 
--- Fecha de la última actualización = fecha del capítulo más nuevo (YYYY-MM-DD)
+-- Last update date = date of the newest chapter (YYYY-MM-DD)
 function getBookLastUpdate(bookUrl)
     local id = bookIdOf(bookUrl)
     if not id then return nil end
@@ -750,23 +796,23 @@ function getBookLastUpdate(bookUrl)
     return LIB("meta").normalizeDate(rows[1].date)
 end
 
--- ── Texto del capítulo ────────────────────────────────────────────────────────
--- #arrticle contiene <p> sueltos, bloques de publicidad (div.free-support-top) y, tras quitar un
--- anuncio, a veces una línea de diálogo SIN <p> (texto suelto entre dos </p><p>). Esas líneas se
--- envuelven en su propio <p> antes de extraer el texto; si no, se pegarían al párrafo siguiente.
+-- ── Chapter text ──────────────────────────────────────────────────────────────
+-- #arrticle holds loose <p> tags, ad blocks (div.free-support-top) and, after an ad is removed,
+-- sometimes a dialogue line WITHOUT <p> (bare text between two </p><p>). Those lines are wrapped in
+-- their own <p> before extracting text; otherwise they would glue onto the next paragraph.
 
 local function wrapBareText(inner)
     local function wrap(a, t, b) return a .. "<p>" .. t .. "</p>" .. b end
-    -- texto suelto entre un </p> y un <p>
+    -- bare text between a </p> and a <p>
     inner = inner:gsub("(</p>)%s*([^<>%s][^<>]*)%s*(<p>)", wrap)
-    -- texto suelto al principio
+    -- bare text at the start
     inner = inner:gsub("^%s*([^<>%s][^<>]*)%s*(<p>)", function(t, b) return "<p>" .. t .. "</p>" .. b end)
-    -- texto suelto al final
+    -- bare text at the end
     inner = inner:gsub("(</p>)%s*([^<>%s][^<>]*)%s*$", function(a, t) return a .. "<p>" .. t .. "</p>" end)
     return inner
 end
 
--- Texto de una página de capítulo ya descargada
+-- Text of an already downloaded chapter page
 local function chapterTextFromHtml(html, url)
     local cleaned = html_remove(html,
         "script", "style", "ins", "iframe",
@@ -776,28 +822,27 @@ local function chapterTextFromHtml(html, url)
     local el = html_select_first(cleaned, "#arrticle")
     if not el then el = html_select_first(cleaned, "div.text") end
     if not el then
-        log_error("ranobes: sin #arrticle en " .. tostring(url))
+        log_error("ranobes: no #arrticle on " .. tostring(url))
         return ""
     end
 
     return applyStandardContentTransforms(html_text(wrapBareText(el.html)))
 end
 
--- Modo Lite: la URL interna lleva (libro, posición); aquí se busca y se pide el capítulo real
+-- Lite mode: the internal URL carries (book, position); here it is resolved and the real chapter fetched
 local function liteChapterText(id, pos)
     local row = resolveLiteRow(id, pos)
     if not row then
-        log_error("ranobes: no pude ubicar el capítulo " .. tostring(pos) .. " del libro " .. tostring(id))
+        log_error("ranobes: could not locate chapter " .. tostring(pos) .. " of book " .. tostring(id))
         return ""
     end
-    throttle()
-    local r = http_get(row.url)
-    if isChallenge(r) then
+    local r = httpGet(row.url)
+    if isChallengeResult(r) then
         reportSecurityCheck(row.url)
         return ""
     end
     if not r.success then
-        log_error("ranobes: HTTP " .. tostring(r.code) .. " en " .. row.url)
+        log_error("ranobes: HTTP " .. tostring(r.code) .. " on " .. row.url)
         return ""
     end
     local text = chapterTextFromHtml(r.body, row.url)
@@ -808,7 +853,6 @@ end
 function getChapterText(html, url)
     beginCall()
     local text = ""
-
     local liteId, litePos = parseLiteUrl(url)
     if liteId then
         text = liteChapterText(liteId, litePos)
@@ -819,14 +863,13 @@ function getChapterText(html, url)
             text = chapterTextFromHtml(html, url)
         end
     end
-
     finishCall()
     return text
 end
 
--- ── Filtros ───────────────────────────────────────────────────────────────────
--- Los del formulario de /novels/ (DLE Filter). Géneros, tags e idiomas son "incluir / excluir"
--- (n./v. en la URL). Las listas salen de /tags/genre/ y /tags/events/ del sitio.
+-- ── Filters ───────────────────────────────────────────────────────────────────
+-- From the /novels/ form (DLE Filter). Genres, tags and languages are "include / exclude"
+-- (n./v. in the URL). The lists come from the site's /tags/genre/ and /tags/events/.
 
 local GENRES = {
     "Action", "Adult", "Adventure", "Comedy", "Drama", "Ecchi",
@@ -837,8 +880,8 @@ local GENRES = {
     "Xianxia", "Xuanhuan", "Wuxia", "Yaoi", "Yuri",
 }
 
--- Etiqueta visible distinta del valor que entiende el filtro (el sitio guarda los ":" como "&#58;"
--- y un nombre con espacio duro)
+-- Visible label different from the value the filter understands (the site stores ":" as "&#58;"
+-- and one name with a hard space)
 local TAG_LABELS = {
     ["Avatar&#58; The Last Airbender"] = "Avatar: The Last Airbender",
     ["Fallout&#58; New Vegas"] = "Fallout: New Vegas",
@@ -1162,7 +1205,7 @@ function getCatalogFiltered(index, filters)
 
     local title = string_trim(tostring(filters["title"] or ""))
 
-    -- Orden alfabético de claves, igual que las URLs del sitio
+    -- Alphabetical key order, same as the site URLs
     local specs = {
         { "b.languages",  csv(filters["languages_included"]) },
         { "f.chap-num",   num("chap_min") },
