@@ -4,7 +4,7 @@
 
 id           = "hentaila"
 name         = "Hentaila"
-version      = "1.1.1"
+version      = "1.1.2"
 baseUrl      = "https://hentaila.com"
 language     = "es"
 content_type = "video"
@@ -24,7 +24,7 @@ local function tryLib(name)
     return res
 end
 
-local MP4UPLOAD = tryLib("mp4upload")
+local EMBS = tryLib("embeds")
 local PIXELDRAIN = tryLib("pixeldrain")
 local FETCH = tryLib("fetch")
 local URLS = tryLib("urls")
@@ -37,7 +37,7 @@ local function ensureLibs()
         show_error("Se requiere actualizar NoveLA", "Este complemento usa bibliotecas comunes (require_lib). Actualice la aplicación a la última versión.")
         error("Se requiere la última versión de la aplicación (require_lib)", 0)
     end
-    if not MP4UPLOAD or not PIXELDRAIN or not FETCH or not URLS or not CATLIB then
+    if not EMBS or not PIXELDRAIN or not FETCH or not URLS or not CATLIB then
         show_error("Bibliotecas no cargadas", "Abra la pantalla de extensiones y pulse actualizar; después reinicie la aplicación. " .. (libErr or ""))
         error("Bibliotecas comunes no cargadas", 0)
     end
@@ -215,25 +215,13 @@ end
 
 local function origin(url) return URLS.origin(url) end
 
--- Best-effort extraction of a direct stream from an embed page.
-local function scanEmbedPage(embedUrl)
-    local r = http_get(embedUrl)
-    if not r.success then return nil, nil end
-    local body = r.body:gsub("\\/", "/")
-    local hls = body:match('(https?://[^"\'%s\\]+%.m3u8[^"\'%s\\]*)')
-    if hls then return hls, "hls" end
-    local mp4 = body:match('src:%s*"(https?://[^"]+%.mp4[^"]*)"')
-        or body:match('(https?://[^"\'%s\\]+%.mp4[^"\'%s\\]*)')
-    if mp4 then return mp4, "mp4" end
-    return nil, nil
-end
-
--- Maps one embed entry to a playable source, or nil.
-local function resolveEmbed(server, url)
-    local lower = server:lower()
-
+-- Maps one embed entry to a playable source, or nil. The shared dispatcher
+-- covers the site's current servers: Voe (ALTCHA via hidden WebView), the
+-- StreamWish/hgcloud rotator (ghbrisk), VidHide clones (ryderjet) and
+-- MP4Upload; Pixeldrain/VIP/direct playlists stay local.
+local function resolveEmbed(server, url, body)
     -- Internal CDN: /play/ is the player page, /m3u8/ is the playlist.
-    if url:find("cdn.hvidserv.com/play/", 1, true) then
+    if url:find("/play/", 1, true) and url:find("://cdn.", 1, true) then
         return {
             url     = url:gsub("/play/", "/m3u8/"),
             mime    = "hls",
@@ -247,27 +235,17 @@ local function resolveEmbed(server, url)
     local pdrain, isPdrain = PIXELDRAIN.resolve(server, url)
     if isPdrain then return pdrain end
 
-    -- MP4Upload: needs the embed page's Referer; file URL comes from
-    -- player.src inside the page (lib mp4upload).
-    if lower == "mp4upload" or url:find("mp4upload", 1, true) then
-        local r = http_get(url)
-        if not r.success then return nil end
-        local u, mime, ref = MP4UPLOAD.extractMp4upload(r.body:gsub("\\/", "/"))
-        if u then
-            return { url = u, mime = mime, headers = { ["Referer"] = ref } }
-        end
-        return nil
-    end
-
-    -- HLS / unknown servers: direct playlist, or scan the embed page.
     if url:find("%.m3u8") then
         return { url = url, mime = "hls", headers = origin(url) and { ["Referer"] = origin(url) } or nil }
     end
-    local stream, mime = scanEmbedPage(url)
-    if stream then
-        local src = { url = stream, mime = mime }
-        local ref = origin(url)
-        if ref then src.headers = { ["Referer"] = ref } end
+
+    local u, mime, ref = EMBS.extractFromEmbed({ name = server, url = url },
+        type(body) == "string" and body or "")
+    if u then
+        local src = { url = u, mime = mime }
+        if ref ~= false then
+            src.headers = { ["Referer"] = ref or origin(url) }
+        end
         return src
     end
     return nil
@@ -290,22 +268,33 @@ function getVideoList(episodeUrl)
     end
     embeds = embeds:gsub("\\/", "/")
 
-    local sources, seen = {}, {}
+    local entries, seen = {}, {}
     for _, track in ipairs({ "SUB", "DUB" }) do
         local list = embeds:match(track .. ":%[(.-)%]")
         if list then
             for server, url in list:gmatch('{server:"([^"]+)",%s*url:"([^"]+)"') do
                 if not seen[url] then
                     seen[url] = true
-                    local src = resolveEmbed(server, url)
-                    if src then
-                        src.quality = track .. " · " .. server
-                        table.insert(sources, src)
-                    else
-                        log_info("Hentaila: skipped " .. track .. " " .. server .. " " .. url)
-                    end
+                    entries[#entries + 1] = { server = server, url = url, track = track }
                 end
             end
+        end
+    end
+
+    local urls = {}
+    for i, e in ipairs(entries) do urls[i] = e.url end
+    local results = #urls > 0 and http_get_batch(urls, { timeout = 15000 }) or {}
+
+    local sources = {}
+    for i, e in ipairs(entries) do
+        local res = results and results[i]
+        local body = (res and res.success and res.body) or ""
+        local src = resolveEmbed(e.server, e.url, body)
+        if src then
+            src.quality = e.track .. " · " .. e.server
+            table.insert(sources, src)
+        else
+            log_info("Hentaila: skipped " .. e.track .. " " .. e.server .. " " .. e.url)
         end
     end
 

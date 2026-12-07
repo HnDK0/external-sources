@@ -3,7 +3,7 @@
 --      m3u8/mp4 scan) + hasMediaExt (mime typing of extension-less URLs).
 -- Loaded via require_lib("hls"); uses require_lib("urls").
 -- =====================================================================
-local version = "1.0.0"
+local version = "1.0.1"
 
 local urls = require_lib("urls")
 
@@ -27,13 +27,18 @@ function M.pickStream(t, embedUrl)
         end
     end
 
-    -- 3) direct mp4
-    local mp4 = t:match([=[(https?://[^"'%s\<>]+%.mp4[^"'%s\<>]*)]=])
-    if mp4 then return mp4, "mp4" end
+    -- 3) direct mp4. The path must END in .mp4: "www.mp4upload.com/…/m4.css"
+    -- used to match ".mp4" inside the HOST and the player got a stylesheet.
+    for cand in t:gmatch([=[(https?://[^"'%s\<>]+%.mp4[^"'%s\<>]*)]=]) do
+        local path = (cand:match("^[^?]+") or cand):lower()
+        if path:find("%.mp4$") then return cand, "mp4" end
+    end
     for _, q in ipairs({ '"', "'" }) do
         for s in t:gmatch(q .. "(//[^" .. q .. "\r\n]+)" .. q) do
             if #s < 600 and not s:find("%s") and s:lower():find(".mp4", 1, true) then
-                return urls.resolve(s, embedUrl), "mp4"
+                local u = urls.resolve(s, embedUrl)
+                local path = (u:match("^[^?]+") or u):lower()
+                if path:find("%.mp4$") then return u, "mp4" end
             end
         end
     end

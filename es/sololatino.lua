@@ -11,26 +11,26 @@
 --   2. POST /api/player-url {"t": token} with
 --      X-SL-Render = first 16 hex of sha256(token .. ":" .. floor(now/60000)
 --      .. ":sololatino_render_shield_2026")   (hash from app.js _slH/_slP)
---      -> {"url":"https://embed69.org/f/<id>", "type":"iframe"};
+--      -> {"url":"https://player.pelisserieshoy.com/video/<id>?et=...", "type":"iframe"};
 --      the endpoint rate-limits hard (HTTP 429 after ~20 calls/min).
---   3. embed69 page: `dataLink` is AES-CBC ciphertext, key =
---      sha256(LINK_CHALLENGE .. LINK_SALT); the blob is iv||ct and
---      aes_decrypt gets the base64 blob (the leading IV block is garbage).
---   4. the decrypted embeds are unpacked by libs/embeds; a signed master is
---      collapsed to its best media playlist so token-bearing segment URIs
---      survive (concreteVariant).
+--   3. embed69 page: the server list is plain `li[data-url]` (2026-12-07; the
+--      old `dataLink` AES-CBC list still ships on the plugins' own /vidurl/
+--      pages). Older wrappers are /f/<id>; the API now returns /video/<id>, so
+--      canonicalPlayer() accepts both.
 -- Older player wrappers (player.pelisserieshoy.com/f/<id>?et=...) are the same
 -- embed69 page but 302 to google.com when opened as a top-level document, and
--- their /s.php sits behind Cloudflare. canonicalPlayer() rewrites every
--- /f/<id> host to https://embed69.org/f/<id>, so the plugin never requests the
--- wrapper (the engine's CF WebView used to land on google.com there). The
--- /s.php protocol remains only as a fallback for pages without dataLink and is
--- UNVERIFIED.
+-- their /s.php sits behind Cloudflare. canonicalPlayer() rewrites every /f/ or
+-- /video/ wrapper to https://embed69.org/f/<id>, so the plugin never requests
+-- the wrapper (the engine's CF WebView used to land on google.com there). The
+-- server list goes through libs/embeds; a signed master is collapsed to its
+-- best media playlist so token-bearing segment URIs survive (concreteVariant).
+-- The /s.php protocol remains only as a fallback for pages without dataLink and
+-- is UNVERIFIED.
 -- =====================================================================
 
 id           = "sololatino"
 name         = "SoloLatino"
-version      = "1.0.0"
+version      = "1.0.1"
 baseUrl      = "https://sololatino.net"
 language     = "es"
 content_type = "video"
@@ -210,9 +210,13 @@ function getBookCoverImageUrl(bookUrl)
     ensureLibs()
     local body = FETCH.page(bookUrl, { timeout = PAGE_TIMEOUT })
     if not body then return nil end
-    local cover = html_attr(body, 'meta[property="og:image"]', "content")
-    if cover == "" then cover = html_attr(body, ".card__poster", "src") end
-    return cover ~= "" and absUrl(cover) or nil
+    -- og:image is the wide backdrop (w780/w1280) and the app shows it as the
+    -- poster, so the cover visibly changes from the catalogue card. The real
+    -- portrait poster is the w500 image in the page's JSON-LD (same as cards).
+    local cover = body:match('"image"%s*:%s*"(https://image%.tmdb%.org/[^"]+)"')
+    if not cover then cover = html_attr(body, 'img[class*="w-44"]', "src") end
+    if not cover or cover == "" then cover = html_attr(body, 'meta[property="og:image"]', "content") end
+    return cover and cover ~= "" and absUrl(cover) or nil
 end
 
 function getBookDescription(bookUrl)
@@ -376,6 +380,23 @@ end
 -- embed69 dataLink page -> sources through the shared hoster dispatcher
 local function embed69Sources(page, playerUrl)
     local embeds = decryptLinks(page)
+
+    -- New embed69 layout: the server list is plain <li data-url> (no dataLink);
+    -- the only encrypted payload left is on the plugins' own /vidurl pages.
+    if #embeds == 0 then
+        for _, li in ipairs(html_select(page, "li[data-url]")) do
+            local url = li:attr("data-url")
+            if url and url ~= "" and li:attr("data-download") ~= "1" then
+                local nameEl = html_select_first(li.html, "span")
+                embeds[#embeds + 1] = {
+                    name = clean(nameEl and nameEl.text or ""),
+                    url  = url,
+                    lang = "",
+                }
+            end
+        end
+    end
+
     if #embeds == 0 then return {} end
     local urls = {}
     for i, emb in ipairs(embeds) do urls[i] = emb.url end
@@ -389,7 +410,11 @@ local function embed69Sources(page, playerUrl)
             local ok, u, mime, ref = pcall(EMBS.extractFromEmbed, emb, body)
             if ok and u and not seen[u] then
                 seen[u] = true
-                local headers = { ["Referer"] = ref or URLS.origin(emb.url) or (baseUrl .. "/") }
+                -- ref == false: hoster needs no Referer (voe answers 400 to any).
+                local headers = {}
+                if ref ~= false then
+                    headers["Referer"] = ref or URLS.origin(emb.url) or (baseUrl .. "/")
+                end
                 if u:find("%.m3u8") then
                     u = concreteVariant(u, headers)
                     mime = "hls"
@@ -413,7 +438,7 @@ end
 -- document (and its /s.php is Cloudflare-protected). The canonical
 -- embed69.org host serves the same dataLink page without any of that.
 local function canonicalPlayer(url)
-    local id = url:match("/f/([%w%-]+)")
+    local id = url:match("/f/([%w%-]+)") or url:match("/video/([%w%-]+)")
     if id then return "https://embed69.org/f/" .. id end
     return url
 end

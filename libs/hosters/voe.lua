@@ -14,14 +14,16 @@
 --     the contract of libs/hosters/embeds.lua (es/latanime): domain hop
 --     with the embed Referer, taken only when the page has no payload
 --     yet, then source/direct_access_url, then the legacy base64
---     'hls'/'mp4' fields.
+--     'hls'/'mp4' fields. A live ALTCHA gate (voe mirrors) is passed with
+--     the hidden WebView; that source needs NO Referer (any Referer -> 400),
+--     so ref comes back as false.
 --   * extractSources(embedUrl, body) -> list | nil, reason — the full
 --     player payload (ar/anime4up): hop with a desktop Chrome UA (the
 --     mirror signs its tokens under the request UA, see BROWSER_UA
 --     below), subtitles collected, both the source and the direct mp4
 --     kept.
 -- =====================================================================
-local version = "1.3.0"
+local version = "1.3.1"
 
 local urls = require_lib("urls")
 
@@ -122,13 +124,40 @@ local function captionsOf(data)
     return subs
 end
 
+-- ALTCHA gate on the voe mirrors: the widget solves its PoW in the page and
+-- submits the form itself, so only the page's own JS can pass it. The hidden
+-- WebView clicks the checkbox and waits for the player document (the same
+-- application/json payload the decoder below reads).
+-- Second return value: true when the gate was solved.
+local function passAltcha(embedUrl, body)
+    if not body:find("altcha", 1, true) then return body, false end
+    if type(webview_fetch) ~= "function" then
+        log_error("voe: altcha gate, webview_fetch unavailable")
+        return body, false
+    end
+    local html = webview_fetch(embedUrl, {
+        click = "input[type=checkbox]",
+        expect = "application/json",
+    })
+    if type(html) ~= "string" then
+        log_error("voe: altcha solve returned no html")
+        return body, false
+    end
+    return html, true
+end
+
 function M.extractVoe(embedUrl, body)
     -- salto de dominio: la pagina inicial solo redirige
     if not body:find("application/json", 1, true) and not body:find("hls", 1, true) then
         body, embedUrl = hop(body, embedUrl, nil)
     end
+    local altcha
+    body, altcha = passAltcha(embedUrl, body)
 
+    -- The ALTCHA CDN rejects ANY Referer with HTTP 400 (verified live
+    -- 2026-12-07): return false so the caller sends no Referer header.
     local ref = urls.origin(embedUrl)
+    if altcha then ref = false end
 
     -- Formato nuevo
     local enc = payloadEncode(body)
@@ -166,6 +195,7 @@ end
 function M.extractSources(embedUrl, body)
     if type(body) ~= "string" or body == "" then return nil, "no embed body" end
     body = hop(body, embedUrl, BROWSER_UA)
+    body = passAltcha(embedUrl, body)
     local enc = payloadEncode(body)
     if not enc then return nil, "no player payload on the mirror" end
     local ok, data = pcall(voeDecode, enc)

@@ -26,7 +26,7 @@
 
 id           = "latanime"
 name         = "Latanime"
-version      = "2.3.3"
+version      = "2.3.4"
 baseUrl      = "https://latanime.org"
 language     = "es"
 content_type = "video"
@@ -125,8 +125,8 @@ local function parseCards(body)
     for _, a in ipairs(html_select(body, "a")) do
         local href = a.href
         if href and href:find("/anime/") then
-            local h3 = html_select_first(a.html, "h3")
-            local title = h3 and string_clean(h3.text) or ""
+            local h2 = html_select_first(a.html, "h2") or html_select_first(a.html, "h3")
+            local title = h2 and string_clean(h2.text) or ""
             if title ~= "" then
                 local cover = html_attr(a.html, "img", "data-src")
                 if cover == "" then cover = html_attr(a.html, "img", "src") end
@@ -172,7 +172,7 @@ function getBookTitle(bookUrl)
     ensureLibs()
     local body = fetchPage(bookUrl)
     if not body then return nil end
-    local el = html_select_first(body, "h2")
+    local el = html_select_first(body, "h1")
     return el and string_clean(el.text) or nil
 end
 
@@ -233,8 +233,9 @@ function getChapterList(bookUrl)
         if href and href:find("/ver/") then
             local div = html_select_first(a.html, "div.cap-layout")
             if div then
-                local text = string_clean(div.text)
-                local ep_num = tonumber(text:match("Capitulo%s*(%d+)"))
+                -- "Capítulo" has an accent, so the number comes from the
+                -- href (/ver/<slug>-episodio-N) instead of the label.
+                local ep_num = tonumber(href:match("%-episodio%-(%d+)"))
                 if ep_num and not seen[href] then
                     seen[href] = true
                     table.insert(chapters, { title = "Capítulo " .. ep_num, url = absUrl(href), num = ep_num })
@@ -384,11 +385,17 @@ function getVideoList(episodeUrl)
 
         if u and not seen[u] then
             seen[u] = true
+            -- ref == false: the hoster needs NO Referer (voe's CDN answers 400
+            -- to any Referer header).
+            local headers = {}
+            if ref ~= false then
+                headers["Referer"] = ref or COMMON.origin(emb.url) or (baseUrl .. "/")
+            end
             table.insert(sources, {
                 url     = u,
                 mime    = mime,
                 quality = emb.name,
-                headers = { ["Referer"] = ref or COMMON.origin(emb.url) or (baseUrl .. "/") }
+                headers = headers
             })
             log_info("Latanime: OK " .. emb.name .. " (" .. tostring(mime) .. ")")
         elseif not u then

@@ -18,7 +18,7 @@
 
 id           = "hackstore2"
 name         = "Hackstore2"
-version      = "1.0.0"
+version      = "1.0.1"
 baseUrl      = "https://hackstore2.com"
 language     = "es"
 content_type = "video"
@@ -342,6 +342,21 @@ local function resolvePlayer(entry, url)
     if url:find("%.m3u8") or url:find("%.mp4") then
         return { url = url, mime = url:find("%.m3u8") and "hls" or "mp4", quality = clean(entry.quality) }
     end
+
+    -- Other hosts (Voe & co): the shared dispatcher owns the extraction
+    -- (Voe's ALTCHA runs in the hidden WebView), so new servers keep working
+    -- without a branch here.
+    local body = FETCH.page(url, { timeout = EMBED_TIMEOUT })
+    if body then
+        local u, mime, ref = EMBS.extractFromEmbed({ name = clean(entry.server or ""), url = url }, body)
+        if u then
+            local src = { url = u, mime = mime, quality = clean(entry.quality) }
+            if ref ~= false then
+                src.headers = { ["Referer"] = ref or ((url:match("^(https?://[^/]+)") or baseUrl) .. "/") }
+            end
+            return src
+        end
+    end
     return nil
 end
 
@@ -374,6 +389,16 @@ function getVideoList(episodeUrl)
         end
     end
     if #sources == 0 then
+        -- Movies lost their player: /player is empty and the site now exposes
+        -- only download mirrors (magnet/MEGA/1fichier/transfer/megaup). Say so
+        -- instead of a silent "no sources".
+        if apiType == "movies" then
+            local downloads = apiGet("/downloads?post_id=" .. tostring(record._id))
+            if type(downloads) == "table" and #downloads > 0 then
+                show_error("Hackstore2",
+                    "Esta película solo está disponible para descarga (MEGA, 1fichier, torrent). No hay reproductor online.")
+            end
+        end
         log_error("Hackstore2: sin streams para " .. episodeUrl)
     end
     return sources

@@ -11,7 +11,7 @@ sources:
     requires: ["urls", "fetch", "catalog", "meta"]
   - id: "entrepeliculasyseries"
     name: "EntrePeliculasySeries"
-    version: "1.0.0"
+    version: "1.0.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/entrepeliculasyseries.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/entrepeliculasyseries.png"
     language: "es"
@@ -19,7 +19,7 @@ sources:
     requires: ["urls", "embeds", "fetch", "catalog"]
   - id: "hackstore2"
     name: "Hackstore2"
-    version: "1.0.0"
+    version: "1.0.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/hackstore2.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/hackstore2.png"
     language: "es"
@@ -27,12 +27,12 @@ sources:
     requires: ["urls", "embeds", "fetch", "catalog"]
   - id: "hentaila"
     name: "Hentaila"
-    version: "1.1.1"
+    version: "1.1.2"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/hentaila.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/hentaila.png"
     language: "es"
     content_type: "video"
-    requires: ["mp4upload", "pixeldrain", "fetch", "urls", "catalog"]
+    requires: ["embeds", "pixeldrain", "fetch", "urls", "catalog"]
   - id: "hmanga_asia"
     name: "HManga"
     version: "1.2.3"
@@ -43,7 +43,7 @@ sources:
     requires: ["urls", "fetch", "catalog", "meta"]
   - id: "latanime"
     name: "Latanime"
-    version: "2.3.3"
+    version: "2.3.4"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/latanime.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/latanime.png"
     language: "es"
@@ -59,7 +59,7 @@ sources:
     requires: ["urls", "fetch", "catalog", "meta"]
   - id: "sololatino"
     name: "SoloLatino"
-    version: "1.0.0"
+    version: "1.0.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/sololatino.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/sololatino.png"
     language: "es"

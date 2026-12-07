@@ -17,7 +17,7 @@
 
 id           = "entrepeliculasyseries"
 name         = "EntrePeliculasySeries"
-version      = "1.0.0"
+version      = "1.0.1"
 baseUrl      = "https://entrepeliculasyseries.nz"
 language     = "es"
 content_type = "video"
@@ -376,15 +376,20 @@ function getVideoList(episodeUrl)
                 seen[u] = true
                 local label = clean(emb.name)
                 if emb.lang ~= "" then label = label .. " (" .. emb.lang .. ")" end
+                -- ref == false: hoster needs no Referer (voe answers 400 to any).
+                local headers = {}
+                if ref ~= false then
+                    headers["Referer"] = ref or URLS.origin(emb.url) or baseUrl .. "/"
+                end
                 if type(u) == "string" and u:find("%.m3u8") then
-                    u = concreteVariant(u, { ["Referer"] = ref or URLS.origin(emb.url) or baseUrl .. "/" })
+                    u = concreteVariant(u, headers)
                     mime = "hls"
                 end
                 sources[#sources + 1] = {
                     url     = u,
                     mime    = mime,
                     quality = label ~= "" and label or URLS.hostOf(emb.url),
-                    headers = { ["Referer"] = ref or URLS.origin(emb.url) or baseUrl .. "/" },
+                    headers = headers,
                 }
                 log_info("EntrePeliculasySeries: OK " .. label .. " (" .. tostring(mime) .. ")")
             elseif not ok then
