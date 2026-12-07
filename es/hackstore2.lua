@@ -18,7 +18,7 @@
 
 id           = "hackstore2"
 name         = "Hackstore2"
-version      = "1.0.1"
+version      = "1.0.2"
 baseUrl      = "https://hackstore2.com"
 language     = "es"
 content_type = "video"
@@ -350,7 +350,13 @@ local function resolvePlayer(entry, url)
     if body then
         local u, mime, ref = EMBS.extractFromEmbed({ name = clean(entry.server or ""), url = url }, body)
         if u then
-            local src = { url = u, mime = mime, quality = clean(entry.quality) }
+            -- Name the host in the label: two sources otherwise both read
+            -- "1080p" and the player's picker cannot tell them apart.
+            local host = url:match("^https?://([^/]+)") or ""
+            local name = host:find("voe", 1, true) and "Voe" or clean(entry.server or host)
+            local label = clean(entry.quality or "")
+            if name ~= "" then label = name .. (label ~= "" and (" · " .. label) or "") end
+            local src = { url = u, mime = mime, quality = label }
             if ref ~= false then
                 src.headers = { ["Referer"] = ref or ((url:match("^(https?://[^/]+)") or baseUrl) .. "/") }
             end

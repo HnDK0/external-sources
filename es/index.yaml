@@ -19,7 +19,7 @@ sources:
     requires: ["urls", "embeds", "fetch", "catalog"]
   - id: "hackstore2"
     name: "Hackstore2"
-    version: "1.0.1"
+    version: "1.0.2"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/hackstore2.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/hackstore2.png"
     language: "es"
