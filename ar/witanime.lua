@@ -4,7 +4,7 @@
 content_type = "video"
 id           = "witanime"
 name         = "WitAnime"
-version      = "1.1.1"
+version      = "1.1.2"
 baseUrl      = "https://witanime.site"
 language     = "ar"
 icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/witanime.png"
@@ -1486,12 +1486,35 @@ end
 -- каждый токен до гейта, иначе 404), а gate требует followRedirects=false
 -- ради headers.location — в http_get_batch есть только binary/headers;
 -- ответы резолверов вдобавок зависят от результата гейта.
-local function resolveEntry(episodeUrl, entry, apiHeaders)
-    -- stream-source «выпускает» токен: без него gate отвечает 404
-    http_post(baseUrl .. "/watch/stream-source/" .. entry.token, "{}",
-        { headers = apiHeaders })
+local function resolveEntry(episodeUrl, entry, sourcesHeaders)
+    -- stream-source «выпускает» токен: без него gate отвечает 404.
+    -- The site's own watchPlayer POSTs with no body (JSON content-type is
+    -- only added when a Turnstile token exists), so keep the body empty.
+    http_post(baseUrl .. "/watch/stream-source/" .. entry.token, "",
+        { headers = sourcesHeaders })
 
+    local gate = baseUrl .. "/watch/stream-gate/" .. entry.token
     local link = gateUrl(entry.token, episodeUrl)
+    if not link and type(webview_fetch) == "function" then
+        -- The gate is a browser navigation: Cloudflare lets the page's own
+        -- iframe through but answers the HTTP client with 404. Run it in the
+        -- hidden WebView and take the embed URL (or a direct stream) from the
+        -- document the gate lands on. UNVERIFIED in the JVM tester, which has
+        -- no webview_fetch.
+        local html = webview_fetch(gate, {})
+        if type(html) == "string" and html ~= "" then
+            local iframe = html:match('<iframe[^>]+src="([^"]+)"')
+            if iframe and iframe ~= "" then
+                link = absUrl(iframe)
+            else
+                local u, mime = HLS.pickStream(html, gate)
+                if u then
+                    return { { url = u, mime = mime, quality = entry.label,
+                               headers = { ["Referer"] = gate } } }
+                end
+            end
+        end
+    end
     if not link then
         log_error("WitAnime: " .. entry.label .. " — нет ссылки хостера")
         return nil
@@ -1518,12 +1541,12 @@ function getVideoList(episodeUrl)
     local page = http_get(episodeUrl)
     if not page.success then
         log_error("WitAnime: страница серии — HTTP " .. tostring(page.code))
-        return nil
+        return {}
     end
     local csrf = page.body:match('<meta[^>]*name="csrf%-token"[^>]*content="([^"]+)"')
     if not csrf then
         log_error("WitAnime: на странице серии нет csrf-token")
-        return nil
+        return {}
     end
 
     local apiHeaders = {
@@ -1535,12 +1558,20 @@ function getVideoList(episodeUrl)
         ["Origin"]           = baseUrl,
     }
 
-    local resp = http_post(episodeUrl .. "/sources", "{}", { headers = apiHeaders })
+    -- The /sources endpoint no longer accepts a JSON body: the site's own
+    -- watchPlayer POSTs with no body and only Accept + X-CSRF-TOKEN (live
+    -- 2026-12-07; "{}" + JSON content-type now answers 404).
+    local sourcesHeaders = {
+        ["Accept"]       = "application/json",
+        ["X-CSRF-TOKEN"] = csrf,
+        ["Referer"]      = episodeUrl,
+    }
+    local resp = http_post(episodeUrl .. "/sources", "", { headers = sourcesHeaders })
     local data = resp.success and json_parse(resp.body) or nil
     local players = data and data.players
     if type(players) ~= "table" then
         log_error("WitAnime: /sources не вернул players")
-        return nil
+        return {}
     end
 
     local entries, byLabel = {}, {}
@@ -1562,18 +1593,18 @@ function getVideoList(episodeUrl)
 
     if #entries == 0 then
         log_error("WitAnime: на странице серии нет ни одного плеера")
-        return nil
+        return {}
     end
 
     local sources, seen = {}, {}
     for _, entry in ipairs(entries) do
-        local ok, result = pcall(resolveEntry, episodeUrl, entry, apiHeaders)
+        local ok, result = pcall(resolveEntry, episodeUrl, entry, sourcesHeaders)
         if not ok then
             log_error("WitAnime: " .. entry.label .. ": " .. tostring(result))
         elseif type(result) == "table" then
             for _, s in ipairs(result) do pushSource(sources, seen, s) end
         end
     end
-    if #sources == 0 then return nil end
+    if #sources == 0 then return {} end
     return sources
 end

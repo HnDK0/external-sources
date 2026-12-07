@@ -3,7 +3,7 @@
 content_type = "video"
 id           = "anime4up"
 name         = "Anime4Up"
-version      = "1.1.1"
+version      = "1.1.2"
 baseUrl      = "https://w1.anime4up.rest"
 language     = "ar"
 icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/anime4up.png"
@@ -923,16 +923,18 @@ end
 local function collectWatchEntries(body)
     local entries = {}
 
-    -- Текущий дизайн: ul#episode-servers li[data-watch] + имя/качество внутри.
+    -- Текущий дизайн: ul#episode-servers li[data-watch] — data-watch is an
+    -- opaque token, not a URL. The real embed comes from POST ?a4sl_media=1
+    -- (ep + kind=watch + id); getVideoList resolves it after this parse.
     for _, li in ipairs(html_select(body, "#episode-servers li[data-watch]")) do
-        local link = li.attr("data-watch")
-        if type(link) == "string" and link ~= "" then
+        local token = li.attr("data-watch")
+        if type(token) == "string" and token ~= "" then
             local nameEl = html_select_first(li.html, ".watch-server-name")
             local qualEl = html_select_first(li.html, ".quality")
             local quality = qualEl and string_clean(qualEl.text) or ""
-            local name = nameEl and string_clean(nameEl.text) or hostLabel(link)
+            local name = nameEl and string_clean(nameEl.text) or "server"
             entries[#entries + 1] = {
-                link    = absUrl(link),
+                token   = token,
                 quality = tierLabel(name, quality),
                 rank    = qualityRank(quality),
             }
@@ -973,13 +975,47 @@ function getVideoList(episodeUrl)
     local r = http_get(episodeUrl)
     if not r.success then
         log_error("Anime4Up: страница серии — HTTP " .. tostring(r.code))
-        return nil
+        return {}
     end
 
     local entries = collectWatchEntries(r.body)
     if #entries == 0 then
         log_error("Anime4Up: на странице серии не найдено ни одного сервера")
-        return nil
+        return {}
+    end
+
+    -- New watch servers are tokens: POST the page with a4sl_media=1 to get
+    -- {"play":"..."}. The endpoint checks Origin (form body, no JSON).
+    if entries[1].token then
+        local epId = r.body:match('data%-ep="(%d+)"')
+        -- The API checks Origin against the episode host (animee4up.com),
+        -- not the w1.anime4up.rest service host in baseUrl.
+        local origin = episodeUrl:match("^(https?://[^/]+)") or baseUrl
+        local resolved = {}
+        if epId then
+            for _, e in ipairs(entries) do
+                local res = http_post(episodeUrl .. "?a4sl_media=1",
+                    "ep=" .. epId .. "&kind=watch&id=" .. e.token,
+                    { headers = {
+                        ["Origin"]       = origin,
+                        ["Referer"]      = episodeUrl,
+                        ["Content-Type"] = "application/x-www-form-urlencoded",
+                    } })
+                local data = res.success and json_parse(res.body) or nil
+                local play = type(data) == "table" and data.play or nil
+                if type(play) == "string" and play ~= "" then
+                    e.link = play
+                    resolved[#resolved + 1] = e
+                else
+                    log_error("Anime4Up: " .. e.quality .. " — нет play-ссылки")
+                end
+            end
+        end
+        entries = resolved
+        if #entries == 0 then
+            log_error("Anime4Up: a4sl_media не вернул ни одной ссылки")
+            return {}
+        end
     end
 
     -- Сортировка по рангу качества (FHD → … → SD), при равенстве — порядок сайта.
