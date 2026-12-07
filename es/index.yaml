@@ -9,6 +9,22 @@ sources:
     language: "es"
     content_type: "manga"
     requires: ["urls", "fetch", "catalog", "meta"]
+  - id: "entrepeliculasyseries"
+    name: "EntrePeliculasySeries"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/entrepeliculasyseries.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/entrepeliculasyseries.png"
+    language: "es"
+    content_type: "video"
+    requires: ["urls", "embeds", "fetch", "catalog"]
+  - id: "hackstore2"
+    name: "Hackstore2"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/hackstore2.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/hackstore2.png"
+    language: "es"
+    content_type: "video"
+    requires: ["urls", "embeds", "fetch", "catalog"]
   - id: "hentaila"
     name: "Hentaila"
     version: "1.1.1"
@@ -41,6 +57,14 @@ sources:
     language: "es"
     content_type: "manga"
     requires: ["urls", "fetch", "catalog", "meta"]
+  - id: "sololatino"
+    name: "SoloLatino"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/es/sololatino.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/sololatino.png"
+    language: "es"
+    content_type: "video"
+    requires: ["urls", "embeds", "fetch", "catalog"]
   - id: "tmohentai"
     name: "TMOHentai"
     version: "5.1.1"
