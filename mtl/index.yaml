@@ -24,7 +24,7 @@ sources:
     requires: ["fetch", "meta"]
   - id: "wtrlab"
     name: "WTR-LAB"
-    version: "1.2.1"
+    version: "1.2.2"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/mtl/wtrlab.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/wtr-lab.png"
     language: "Mtl"

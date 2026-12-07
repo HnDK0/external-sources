@@ -3,7 +3,7 @@
 -- ── Metadata ───────────────────────────────────────────────────────────────
 id = "wtrlab"
 name = "WTR-LAB"
-version = "1.2.1"
+version = "1.2.2"
 baseUrl = "https://wtr-lab.com/"
 language = "MTL"
 icon = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/wtr-lab.png"
@@ -259,6 +259,35 @@ local function pagePropsToResult(pp, page)
         hasNext = returned >= PAGE_SIZE
     end
     return { items = items, hasNext = hasNext }
+end
+
+-- Site status codes (same map as the web client: 0 Ongoing … 3 Dropped).
+local STATUS_TEXT = { "Ongoing", "Completed", "Hiatus", "Dropped" }
+
+-- A login-gated novel page redirects to /en/auth/login, so its HTML carries
+-- no book markup and every getBook* getter returns nil. The public finder
+-- search still returns the series record; recover metadata from it. Keyed by
+-- URL and only successful lookups are cached (a failed search must retry).
+local seriesCache = {}
+
+local function seriesByUrl(bookUrl)
+    local hit = seriesCache[bookUrl]
+    if hit then return hit end
+    local rawId = string.match(bookUrl, "/novel/(%d+)")
+    local slug = string.match(bookUrl, "/novel/%d+/([^/?#]+)")
+    if not rawId or not slug then return nil end
+    -- The finder matches on title words; the slug is the title, so this
+    -- resolves the same novel (verified against all gated slugs sampled).
+    local text = (string.gsub(slug, "%-", " "))
+    local pp = fetchNextData("/en/novel-finder.json", "text=" .. url_encode(text) .. "&page=1")
+    if not pp or type(pp.series) ~= "table" then return nil end
+    for _, s in ipairs(pp.series) do
+        if tostring(s.raw_id) == rawId then
+            seriesCache[bookUrl] = s
+            return s
+        end
+    end
+    return nil
 end
 
 
@@ -1229,12 +1258,13 @@ end
 function getBookTitle(bookUrl)
     ensureEngine()
     local body = fetchPage(bookUrl)
-    if not body then
-        return nil
-    end
-    local el = html_select_first(body, "h1")
-    if el then
+    local el = body and html_select_first(body, "h1")
+    if el and string_trim(el.text) ~= "" then
         return resolveTokens(string_trim(el.text))
+    end
+    local series = seriesByUrl(bookUrl)
+    if series and type(series.data) == "table" and type(series.data.title) == "string" then
+        return resolveTokens(string_trim(series.data.title))
     end
     return nil
 end
@@ -1242,11 +1272,15 @@ end
 function getBookCoverImageUrl(bookUrl)
     ensureEngine()
     local body = fetchPage(bookUrl)
-    if not body then
-        return nil
+    if body then
+        local cover = html_attr(body, ".image-wrap img[alt]:not([aria-hidden])", "src")
+        if cover ~= "" then
+            return absUrl(cover)
+        end
     end
-    local cover = html_attr(body, ".image-wrap img[alt]:not([aria-hidden])", "src")
-    if cover ~= "" then
+    local series = seriesByUrl(bookUrl)
+    local cover = series and type(series.data) == "table" and series.data.image
+    if type(cover) == "string" and cover ~= "" then
         return absUrl(cover)
     end
     return nil
@@ -1255,12 +1289,16 @@ end
 function getBookDescription(bookUrl)
     ensureEngine()
     local body = fetchPage(bookUrl)
-    if not body then
-        return nil
-    end
-    local el = html_select_first(body, ".desc-wrap .description")
-    if el then
+    local el = body and html_select_first(body, ".desc-wrap .description")
+    if el and string_trim(el.text) ~= "" then
         return string_trim(el.text)
+    end
+    local series = seriesByUrl(bookUrl)
+    if series and type(series.data) == "table" then
+        local desc = string_trim(resolveTokens(series.data.description or ""))
+        if desc ~= "" then
+            return desc
+        end
     end
     return nil
 end
@@ -1713,37 +1751,48 @@ end
 function getBookRating(bookUrl)
     ensureEngine()
     local body = fetchPage(bookUrl)
-    if not body then
-        return nil
+    if body then
+        local rating = extractRating(body)
+        if rating then
+            return rating
+        end
     end
-    return extractRating(body)
+    local series = seriesByUrl(bookUrl)
+    local rating = series and tonumber(series.rating)
+    if rating and rating > 0 then
+        return string.format("%.1f", rating)
+    end
+    return nil
 end
 
 function getBookStatus(bookUrl)
     ensureEngine()
     local body = fetchPage(bookUrl)
-    if not body then
-        return nil
-    end
-    for _, block in ipairs(html_select(body, "div.items-center.text-center")) do
-        if block.text and block.text:find("Status") then
-            local st = string.match(block.text, "Status%s+(.+)")
-            if st then
-                st = string_clean(st)
-                return st ~= "" and st or nil
+    if body then
+        for _, block in ipairs(html_select(body, "div.items-center.text-center")) do
+            if block.text and block.text:find("Status") then
+                local st = string.match(block.text, "Status%s+(.+)")
+                if st then
+                    st = string_clean(st)
+                    if st ~= "" then return st end
+                end
             end
         end
     end
-    return nil
+    local series = seriesByUrl(bookUrl)
+    local code = series and tonumber(series.status)
+    return code and STATUS_TEXT[code + 1]
 end
 
 function getBookLastUpdate(bookUrl)
     ensureEngine()
     local body = fetchPage(bookUrl)
-    if not body then
-        return nil
+    local date = body and string.match(body, '"updated_at":"(%d%d%d%d%-%d%d%-%d%d)')
+    if date then
+        return date
     end
-    return string.match(body, '"updated_at":"(%d%d%d%d%-%d%d%-%d%d)')
+    local series = seriesByUrl(bookUrl)
+    return series and string.match(tostring(series.updated_at or ""), "^(%d%d%d%d%-%d%d%-%d%d)")
 end
 
 -- ── Filter list (full parity with wtr-lab.com/en/novel-finder) ───────────────
