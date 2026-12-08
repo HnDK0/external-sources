@@ -4,7 +4,7 @@
 content_type = "video"
 id           = "witanime"
 name         = "WitAnime"
-version      = "1.1.2"
+version      = "1.1.3"
 baseUrl      = "https://witanime.site"
 language     = "ar"
 icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/witanime.png"
@@ -33,6 +33,7 @@ local CATALOG = tryLib("catalog")
 local SOURCES = tryLib("sources")
 local META = tryLib("meta")
 local HLS = tryLib("hls")
+local MEGA = tryLib("mega")
 local OKRU = tryLib("okru")
 local DM = tryLib("dailymotion")
 local DOOD = tryLib("dood")
@@ -67,7 +68,7 @@ local function ensureEngine()
         error("A newer version of the app is required: require_lib", 0)
     end
     if not URLS or not FETCH or not CATALOG or not SOURCES or not META
-        or not HLS or not OKRU or not DM or not DOOD
+        or not HLS or not MEGA or not OKRU or not DM or not DOOD
         or not VIDEA or not VIDBOM or not MAILRU or not HGCLOUD
         or not SORAPLAY or not DOTPLAY or not DROPBOX or not VIDEAS then
         show_error("Libraries not loaded",
@@ -800,6 +801,20 @@ local function qualityOf(entry)
     return entry.tier .. " · " .. entry.label
 end
 
+-- MEGA public file: the engine plays AES-128-CTR natively (MegaDataSource),
+-- the plugin only normalises the hoster link to mega://<handle>#<key>.
+local function megaStreamUrl(link)
+    return MEGA.streamUrl(link)
+end
+
+-- Runs before skipReason: MEGA is on the shared dead-host list, but with a
+-- native data source it is playable, so the host must not be dropped.
+local function megaSources(link, entry)
+    local mega = megaStreamUrl(link)
+    if not mega then return nil end
+    return { { url = mega, quality = qualityOf(entry) } }
+end
+
 -- Явные .mp4/.m3u8 в разметке плеера (mp4upload, 4shared, soraplay и прочие).
 local function directLinks(body)
     local out, seen = {}, {}
@@ -1333,6 +1348,9 @@ local function gateUrl(token, episodeUrl)
         followRedirects = false,
         headers         = {
             ["Accept"]         = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            -- Сайт отдаёт 302 только без Referer; пустое значение подавляет
+            -- дефолтный Referer движка (Livewire navigation).
+            ["Referer"]        = "",
             ["Sec-Fetch-Mode"] = "navigate",
             ["Sec-Fetch-Dest"] = "iframe",
             ["Sec-Fetch-Site"] = "same-origin",
@@ -1413,6 +1431,9 @@ end
 -- Без `local` — это присваивание в ранее объявленную локальную, иначе
 -- resolveYonaplay (выше) работал бы с nil.
 resolveHostedLink = function(episodeUrl, link, entry)
+    -- MEGA first: it is on the shared skip list but now plays natively.
+    local mega = megaSources(link, entry)
+    if mega then return mega end
     -- Пропуск здесь, а не только в resolveEntry: сюда приходят и
     -- расшифрованные yonaplay ссылки, и плееры из /mirror-списка.
     local reason = skipReason(link)
@@ -1520,6 +1541,11 @@ local function resolveEntry(episodeUrl, entry, sourcesHeaders)
         return nil
     end
 
+    -- MEGA before skipReason: the host is skippable for plain HTTP, but the
+    -- native AES-CTR data source plays it.
+    local mega = megaSources(link, entry)
+    if mega then return mega end
+
     local reason = skipReason(link)
     if reason then
         log_error("WitAnime: " .. entry.label .. " — пропущен: " .. reason)
@@ -1533,6 +1559,8 @@ local function resolveEntry(episodeUrl, entry, sourcesHeaders)
     end
     return resolveHostedLink(episodeUrl, link, entry)
 end
+
+-- ============ WebView-плеер (device-only) ============
 
 local TIER_ORDER = { "FHD", "HD", "SD" }
 

@@ -3,7 +3,7 @@
 content_type = "video"
 id           = "anime4up"
 name         = "Anime4Up"
-version      = "1.1.2"
+version      = "1.1.3"
 baseUrl      = "https://w1.anime4up.rest"
 language     = "ar"
 icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/anime4up.png"
@@ -30,6 +30,7 @@ local FETCH = tryLib("fetch")
 local CATALOG = tryLib("catalog")
 local SOURCES = tryLib("sources")
 local HLS = tryLib("hls")
+local MEGA = tryLib("mega")
 local OKRU = tryLib("okru")
 local DM = tryLib("dailymotion")
 local DOOD = tryLib("dood")
@@ -65,7 +66,7 @@ local function ensureEngine()
         error("A newer version of the app is required: require_lib", 0)
     end
     if not URLS or not FETCH or not CATALOG or not SOURCES
-        or not HLS or not OKRU or not DM or not DOOD or not VOE or not SHARED
+        or not HLS or not MEGA or not OKRU or not DM or not DOOD or not VOE or not SHARED
         or not VIDBOM or not VIDEA or not UQLOAD or not MAILRU or not HGCLOUD or not SEEK then
         show_error("Libraries not loaded",
             "Open the extensions screen and tap update, then restart the app. " .. (libErr or ""))
@@ -1028,11 +1029,15 @@ function getVideoList(episodeUrl)
     --    http_get_batch выполняет запросы параллельно, а не по одному).
     local batchUrls, batchEntries, candidates, followups = {}, {}, {}, {}
     for _, e in ipairs(entries) do
-        local reason = skipReason(e.link)
+        local mega = MEGA.streamUrl(e.link)
+        local reason = mega and nil or skipReason(e.link)
         -- Не and/or: при reason функция всё равно бы вычислялась (ловушка Lua).
         local drive
-        if not reason then drive = URLS.driveDirectUrl(e.link) end
-        if reason then
+        if not mega and not reason then drive = URLS.driveDirectUrl(e.link) end
+        if mega then
+            -- MEGA plays natively; the plugin passes the handle/key.
+            candidates[#candidates + 1] = { url = mega, quality = e.quality }
+        elseif reason then
             log_error("Anime4Up: " .. e.quality .. " — пропущен: " .. reason)
         elseif drive then
             -- usercontent-ссылка уже прямая (проверено живьём 2026-10-03).

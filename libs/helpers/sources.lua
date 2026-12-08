@@ -45,8 +45,8 @@ M.pushSource = M.push
 local SKIP = {
     -- Encrypted/chunked streams the engine cannot play (verbatim mega
     -- reason from ar/witanime.lua:790, copied in 3+ plugins).
-    { sub = "mega.nz",   reason = "поток зашифрован AES-CTR и отдаётся чанками с Range — в движке нет крипто и частичных запросов" },
-    { sub = "mega.io",   reason = "поток зашифрован AES-CTR и отдаётся чанками с Range — в движке нет крипто и частичных запросов" },
+    { sub = "mega.nz",   reason = "нужен нативный поток: нормализуйте ссылку через require_lib('mega').streamUrl" },
+    { sub = "mega.io",   reason = "нужен нативный поток: нормализуйте ссылку через require_lib('mega').streamUrl" },
     -- Google Docs preview is JS-only (drive.google handled by urls.driveDirectUrl).
     { sub = "docs.google", reason = "Google Docs: превью на JS" },
     -- Download-page hosts: link goes through a JS download page / session token.

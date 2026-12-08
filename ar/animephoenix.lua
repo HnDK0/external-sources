@@ -4,7 +4,7 @@
 content_type = "video"
 id           = "animephoenix"
 name         = "Anime Phoenix"
-version      = "1.1.1"
+version       = "1.1.7"
 baseUrl      = "https://anime-phoenix.com"
 language     = "ar"
 icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/animephoenix.png"
@@ -30,6 +30,7 @@ local FETCH = tryLib("fetch")
 local CATALOG = tryLib("catalog")
 local SOURCES = tryLib("sources")
 local HLS = tryLib("hls")
+local MEGA = tryLib("mega")
 local OKRU = tryLib("okru")
 local SHARED = tryLib("shared")
 local UQLOAD = tryLib("uqload")
@@ -52,7 +53,7 @@ local function ensureEngine()
         error("A newer version of the app is required: require_lib", 0)
     end
     if not URLS or not FETCH or not CATALOG or not SOURCES
-        or not HLS or not OKRU or not SHARED or not UQLOAD then
+        or not HLS or not MEGA or not OKRU or not SHARED or not UQLOAD then
         show_error("Libraries not loaded",
             "Open the extensions screen and tap update, then restart the app. " .. (libErr or ""))
         error("Shared libraries not loaded", 0)
@@ -72,7 +73,15 @@ end
 
 -- Кэш страницы тайтла ведёт общий fetch lib: title/cover/description/
 -- genres/rating/status — 6 вызовов на одну страницу.
-local function fetchPage(url) return FETCH.page(url) end
+-- Сайт отдаёт первую карточку медленно (холодный кэш/CF): одиночный
+-- таймаут 27-30 с уже наблюдался, а повторный запрос — 200 за ~7 с.
+-- Один повтор на транспортный отказ, иначе book() умирает на title.
+local function fetchPage(url)
+    local body = FETCH.page(url)
+    if body then return body end
+    sleep(300)
+    return FETCH.page(url)
+end
 
 -- Есть ли медиа-расширение в конце пути URL (до "?" / "#").
 -- Общая либа hls (union копий, включая .mkv из этого плагина).
@@ -677,6 +686,134 @@ end
 -- Имя хостера для UI — общий sources lib (host без "www.").
 local function hostLabel(link) return SOURCES.hostLabel(link) end
 
+-- App-side WebView fallback: серверы сайта теперь a.server-link[data-k], URL
+-- расшифровывается JS (_pxv) уже в браузере. Скрытая страница кликает сервер,
+-- а хост возвращает то, что реально загрузилось (media/iframe/mega).
+-- Аналитика/челленджи, которые тоже «документы», но не хостеры.
+local TRACKER_HOSTS = {
+    ["challenges.cloudflare.com"] = true,
+    ["googletagmanager.com"] = true,
+    ["www.googletagmanager.com"] = true,
+    ["google-analytics.com"] = true,
+    ["www.google-analytics.com"] = true,
+    ["doubleclick.net"] = true,
+    ["fonts.gstatic.com"] = true,
+    ["fonts.googleapis.com"] = true,
+    ["histats.com"] = true,
+    ["sstatic1.histats.com"] = true,
+}
+
+-- Позиционные селекторы: сырой HTML может не содержать кнопок (их рисует JS),
+-- поэтому индексы из разметки не годятся. nth-of-type стабилен внутри DOM,
+-- который видит хост после загрузки.
+local function serverSelectors()
+    return {
+        "a.server-link:nth-of-type(1)",
+        "a.server-link:nth-of-type(2)",
+        "a.server-link:nth-of-type(3)",
+    }
+end
+
+local function captureSources(episodeUrl)
+    if type(webview_capture) ~= "function" then return nil end
+    local clicks = serverSelectors()
+    local opts = {
+        waitFor = "a.server-link",
+        settle  = 2500,
+        capture = true,
+        probe   = true,
+    }
+    if #clicks > 0 then
+        opts.clicks = clicks
+    else
+        -- Старый хост/разметка: один клик, как раньше.
+        opts.click = "a.server-link"
+    end
+    local cap = webview_capture(episodeUrl, opts)
+    if type(cap) ~= "table" then
+        log_error("AnimePhoenix: captureSources returned no page")
+        return nil
+    end
+    local site = (baseUrl:match("//([^/]+)") or ""):gsub("^www%.", "")
+    local out, seen, embeds = {}, {}, 0
+    local function add(src) SOURCES.push(out, seen, src) end
+    -- Плеерные заглушки (plyr кладёт blank.mp4 на каждую страницу) — не контент.
+    local function isPlaceholderMedia(u)
+        local lower = type(u) == "string" and u:lower() or ""
+        return lower:find("cdn.plyr.io", 1, true) ~= nil
+            or lower:match("/blank%.mp4$") ~= nil
+    end
+    local function isAsset(u)
+        local path = u:match("^[^%?#]*") or u
+        local ext = path:match("%.([%w]+)$")
+        if not ext then return false end
+        ext = ext:lower()
+        return ext == "css" or ext == "js" or ext == "png" or ext == "jpg"
+            or ext == "jpeg" or ext == "webp" or ext == "svg" or ext == "gif"
+            or ext == "woff" or ext == "woff2" or ext == "ico"
+            or path:match("/js$") ~= nil or path:match("/css$") ~= nil
+    end
+
+    -- Новый хост: steps = дельта запросов после каждого клика. Один сервер =
+    -- один вариант; битые/пустые шаги пропускаем.
+    local steps = cap.steps
+    if type(steps) == "table" and #steps > 0 then
+        for stepIndex, step in ipairs(steps) do
+            local stepMedia = type(step) == "table" and step.media or {}
+            for _, m in ipairs(stepMedia) do
+                if type(m.url) == "string" and m.url ~= "" and not isPlaceholderMedia(m.url) then
+                    local src = {
+                        url = m.url,
+                        quality = "S" .. tostring(stepIndex) .. " · " ..
+                            tostring(m.kind or "media"),
+                        headers = m.headers or {},
+                    }
+                    if m.kind == "hls" then src.mime = "hls"
+                    elseif m.kind == "dash" then src.mime = "mpd" end
+                    add(src)
+                end
+            end
+        end
+        if #out > 0 then return out end
+    end
+
+    -- Legacy-хост или steps пусты: плоский результат, как раньше.
+    for _, m in ipairs(cap.media or {}) do
+        if type(m.url) == "string" and m.url ~= "" and not isPlaceholderMedia(m.url) then
+            local src = {
+                url = m.url,
+                quality = "WebView · " .. tostring(m.kind or "media"),
+                headers = m.headers or {},
+            }
+            if m.kind == "hls" then src.mime = "hls"
+            elseif m.kind == "dash" then src.mime = "mpd" end
+            add(src)
+        end
+    end
+    for _, req in ipairs(cap.requests or {}) do
+        local u = req.url
+        if type(u) == "string" then
+            local mega = MEGA.streamUrl(u)
+            if mega then
+                add({ url = mega, quality = "Mega" })
+            else
+                local host = u:match("^https?://([^/]+)")
+                host = host and host:gsub("^www%.", "")
+                -- Embed — это документ хостера, а не скрипт аналитики и не
+                -- сама страница эпизода (в т.ч. при редиректе на www.).
+                local isDoc = type(req.type) == "string" and req.type:lower() == "document"
+                if host and site ~= "" and host ~= site and not req.main
+                    and not TRACKER_HOSTS[host]
+                    and isDoc and not isAsset(u) and embeds < 2 then
+                    embeds = embeds + 1
+                    add({ url = u, mime = "embed", quality = "WebView · embed" })
+                end
+            end
+        end
+    end
+    return #out > 0 and out or nil
+end
+
 -- Google Drive → прямой поток (проверено живьём 2026-10-03): usercontent с
 -- confirm=t отдаёт 206 без единого заголовка, для файлов >100 МБ хватает
 -- confirm=t (интерстишл с формой #download-form на практике не встречался).
@@ -782,9 +919,9 @@ end
 
 function getVideoList(episodeUrl)
     ensureEngine()
-    local page = http_get(episodeUrl)
-    if not page.success then
-        log_error("AnimePhoenix: страница эпизода — HTTP " .. tostring(page.code))
+    local page = fetchPage(episodeUrl)
+    if not page then
+        log_error("AnimePhoenix: страница эпизода недоступна")
         return nil
     end
 
@@ -792,7 +929,7 @@ function getVideoList(episodeUrl)
     -- .FJ-DL-Server-Btn (data-server-hash) — голый хэш, не берётся.
     local candidates, batchUrls, batchEntries = {}, {}, {}
 
-    for _, el in ipairs(html_select(page.body, "a[data-server]")) do
+    for _, el in ipairs(html_select(page, "a[data-server]")) do
         local info = decodeServer(el:attr("data-server"))
         if info then
             local link = type(info.link) == "string" and info.link or ""
@@ -802,9 +939,16 @@ function getVideoList(episodeUrl)
             if link ~= "" then
                 local name = type(info.name) == "string" and info.name or ""
                 if name == "" then name = hostLabel(link) end
-                local reason = skipReason(link)
+                local mega = MEGA.streamUrl(link)
+                local reason = mega and nil or skipReason(link)
                 local drive = URLS.driveDirectUrl(link)
-                if reason then
+                if mega then
+                    -- MEGA plays natively; the plugin passes the handle/key.
+                    candidates[#candidates + 1] = {
+                        url      = mega,
+                        quality  = sourceLabel(name, link),
+                    }
+                elseif reason then
                     log_error("AnimePhoenix: " .. name .. " — пропущен: " .. reason)
                 elseif drive then
                     -- Без mime: контейнер (mp4/mkv) media3 распознает сниффером.
@@ -890,7 +1034,13 @@ function getVideoList(episodeUrl)
             headers = { ["Referer"] = c.referer },
         })
     end
-    if #sources == 0 then return nil end
+    if #sources == 0 then
+        -- HTML-путь не дал серверов (data-k/vault): пробуем родной плеер сайта
+        -- в скрытом WebView — клик по серверу и захват загруженного.
+        local captured = captureSources(episodeUrl)
+        if captured then return captured end
+        return nil
+    end
 
     -- Отсеивание мёртвых: HEAD-проба одним батчем (гайд: method="HEAD" +
     -- timeout — живость по HTTP-коду, тело файла не скачивается).

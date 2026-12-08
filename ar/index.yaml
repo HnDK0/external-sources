@@ -11,20 +11,20 @@ sources:
     requires: ["urls", "catalog", "fetch", "sources"]
   - id: "anime4up"
     name: "Anime4Up"
-    version: "1.1.2"
+    version: "1.1.3"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/ar/anime4up.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/anime4up.png"
     language: "ar"
     content_type: "video"
-    requires: ["urls", "fetch", "catalog", "sources", "hls", "okru", "dailymotion", "dood", "voe", "shared", "vidbom", "videa", "uqload", "mailru", "hgcloud", "seekplayer", "vk", "share4max", "vidmoly", "vidyard"]
+    requires: ["urls", "fetch", "catalog", "sources", "hls", "mega", "okru", "dailymotion", "dood", "voe", "shared", "vidbom", "videa", "uqload", "mailru", "hgcloud", "seekplayer", "vk", "share4max", "vidmoly", "vidyard"]
   - id: "animephoenix"
     name: "Anime Phoenix"
-    version: "1.1.1"
+    version: "1.1.7"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/ar/animephoenix.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/animephoenix.png"
     language: "ar"
     content_type: "video"
-    requires: ["urls", "fetch", "catalog", "sources", "hls", "okru", "shared", "uqload"]
+    requires: ["urls", "fetch", "catalog", "sources", "hls", "mega", "okru", "shared", "uqload"]
   - id: "galaxynovels"
     name: "Galaxy Novels"
     version: "1.0.1"
@@ -63,9 +63,9 @@ sources:
     requires: ["fetch", "urls", "content"]
   - id: "witanime"
     name: "WitAnime"
-    version: "1.1.2"
+    version: "1.1.3"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/ar/witanime.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/witanime.png"
     language: "ar"
     content_type: "video"
-    requires: ["urls", "fetch", "catalog", "sources", "meta", "hls", "okru", "dailymotion", "dood", "videa", "vidbom", "mailru", "hgcloud", "soraplay", "dotplay", "dropbox", "videas"]
+    requires: ["urls", "fetch", "catalog", "sources", "meta", "hls", "mega", "okru", "dailymotion", "dood", "videa", "vidbom", "mailru", "hgcloud", "soraplay", "dotplay", "dropbox", "videas"]

@@ -1464,6 +1464,79 @@ Rules:
 
 ### Standard getVideoList: speed and filtering out dead hosts
 
+### Third-party page: Lua first, `mime = "embed"` is the last resort
+
+The plugin owns parsing of its site. Solve it in Lua first: `http_get`/
+`http_post`, `unpack_packed`, `aes_*`/`rc4`, `http_get_batch`, and for JS pages
+— `webview_capture` with `click`/`clicks` and `steps` (see below). Only when the
+page cannot be resolved by Lua or capture (a real browser/session/captcha the
+host cannot pass) return a variant `{ url = pageUrl, mime = "embed", quality =
+"..." }`: the app **will try** a hidden-WebView capture as a fallback; if that
+fails, the player still offers "open in browser". `mime = "embed"` is not a way
+to offload the work to the app and not a replacement for `webview_capture`.
+
+`webview_capture(url, opts)` is a host global (old builds may not have it:
+check `type(webview_capture) == "function"`):
+
+| Key | Meaning |
+|---|---|
+| `click` / `waitFor` | CSS selector (jQuery form accepted), one click after waiting |
+| `clicks` | up to 3 CSS selectors: clicks in one session, per-step results (`steps`) |
+| `settle` | ms after actions, max 15000 |
+| `capture` / `probe` | record requests (default true) / fetch-XHR bodies, DOM, localStorage |
+| `expect` | early exit on a substring in HTML/URL |
+| `headers` | first document only (Referer/Origin for the hoster) |
+| `timeout` | page budget, max 90000 |
+| `manual` | true → visible app screen (CF screen, "Done" button) |
+
+Result: `html`, `finalUrl`, `requests[]`, `media[]`, `steps[]` (when `clicks`
+was used), `localStorage`, `probe`, `cookies`.
+
+Rules:
+
+- `clicks` are additive: an old host returns no `steps` — check
+  `type(cap.steps) == "table"` and fall back to a single `click`. Each step is a
+  **delta** of requests after its click, not a cumulative snapshot.
+- The click is synthetic (hover → down/up → click); `isTrusted` cannot be
+  forged. Captcha/Turnstile/a hard gesture → `manual = true` or the in-app
+  browser.
+- `manual` only explicitly, and only when a human is required; without a host
+  (background, tester) the hidden page is used.
+- Popups: `window.open` is handled by the app (`event=popup-window`); the
+  window's requests/media land in the same result — the plugin does nothing.
+  A synthetic click may not open the window; extracting media directly is more
+  reliable.
+- Service worker: the host records SW requests, but with `probe = true` the
+  probe unregisters SW (to stop it hiding requests). If the video is served by
+  the SW itself, call `webview_capture` with `probe = false`.
+- `webview_fetch` returns HTML after a click only (old dood gates). For media
+  always use `webview_capture`: it does not wait for navigation.
+- MEGA: normalize the link with `require_lib("mega").streamUrl` and return
+  `mega://<handle>#<key>` — the engine plays it natively; a plugin must not
+  return raw `https://mega.nz/...` (the liveness probe may mark it dead).
+- Testing: `MiruTime-plugin-tester <plugin>.lua --webview`; on-device — Player
+  Lab (debug).
+
+Several servers in one capture:
+
+```lua
+local cap = webview_capture(episodeUrl, {
+    clicks  = { "a.server:nth-of-type(1)", "a.server:nth-of-type(2)" },
+    settle  = 4000,
+    capture = true,
+    probe   = true,
+})
+if type(cap) == "table" then
+    local steps = type(cap.steps) == "table" and cap.steps
+        or { { media = cap.media or {} } }
+    for i, step in ipairs(steps) do
+        for _, m in ipairs(step.media or {}) do
+            -- m.url, m.kind, m.headers → stream variant "S" .. i
+        end
+    end
+end
+```
+
 A pattern for all video plugins (a documented, user-proven solution): a series of dozens of embed hosts must not hang on dead links.
 
 1. **SKIP_HOSTS — before any network request.** Check hosts against a list/regex **before** any HTTP. Even with `timeout` in `http_get`, the only cheapest "hard timeout" is to not go to known-dead / JS-only hosts at all: SKIP_HOSTS saves both time and network. The list must carry a reason (a comment or a `reason` field) — why the host is skipped: measured "0 bytes of response", a redirect loop, "no direct link", and so on. Without a reason the list cannot be reviewed.
