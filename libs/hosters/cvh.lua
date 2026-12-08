@@ -38,9 +38,15 @@ end
 
 -- nil vkId (a playlist without an identifier) → nil: batchCvh skips the
 -- request, pages[nil] then returns nil and no source is produced.
-function M.videoUrl(vkId)
+-- vt — the playlist token (playlist.vt). Required by some partners: without
+-- it /video answers 403 while the same request with ?vt=<vt> answers 200
+-- (measured 2026-12-08 on animego.studio). Older callers pass no vt and keep
+-- the plain URL.
+function M.videoUrl(vkId, vt)
     if vkId == nil then return nil end
-    return CVH_API .. "/video/" .. vkId
+    local u = CVH_API .. "/video/" .. vkId
+    if type(vt) == "string" and vt ~= "" then u = u .. "?vt=" .. vt end
+    return u
 end
 
 -- A CVH video response → a source. No stream headers are set: the signed

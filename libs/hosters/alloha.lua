@@ -145,14 +145,32 @@ local function sortedQualityKeys(quals)
     return keys
 end
 
-local ALLOHA_ORIGIN = "https://alloha.yani.tv"
+-- Alloha — not one host but a per-site instance: the embed comes from the
+-- partner's own domain (alloha.yani.tv, absciss.thealloha.club, ...) and
+-- /bnsi/movies lives on that same host. The API origin is therefore taken
+-- from the embed URL; a plugin whose API host differs passes opts.origin.
+-- Verified live 2026-12-08: alloha.yani.tv, absciss.thealloha.club and
+-- api.alloha.tv answer 404 / reset TLS, so the /bnsi step itself could not
+-- be re-checked from this network (UNVERIFIED) — the flow is unchanged
+-- from the byte-verified yani port.
+local function originOf(iframeUrl)
+    local u = iframeUrl
+    if u:sub(1, 2) == "//" then u = "https:" .. u end
+    return u:match("^(https?://[^/]+)")
+end
 
 -- page — the shared http_get_batch response for this iframe (see
 -- batchPlayers in the plugin).
+-- opts.origin — override the API origin (default: the embed's own origin).
 -- Returns a list of { url, quality, headers } or nil.
-function M.resolve(iframeUrl, dubbing, page)
+function M.resolve(iframeUrl, dubbing, page, opts)
     if type(page) ~= "table" or not page.success then
         log_error("alloha: iframe " .. tostring(page and page.code))
+        return nil
+    end
+    local origin = (type(opts) == "table" and opts.origin) or originOf(iframeUrl)
+    if type(origin) ~= "string" or origin == "" then
+        log_error("alloha: no origin in embed URL " .. tostring(iframeUrl))
         return nil
     end
     local html = page.body
@@ -168,10 +186,10 @@ function M.resolve(iframeUrl, dubbing, page)
     -- no hash function anyway.
     local borth = string.rep("0", 64) .. "|" .. borthPayload(viewporti)
     local body = "token=" .. token .. "&av1=true&autoplay=0&audio=&subtitle="
-    local pr = http_post(ALLOHA_ORIGIN .. "/bnsi/movies/" .. activeId, body, {
+    local pr = http_post(origin .. "/bnsi/movies/" .. activeId, body, {
         headers = {
             ["Referer"]          = iframeUrl,
-            ["Origin"]           = ALLOHA_ORIGIN,
+            ["Origin"]           = origin,
             ["X-Requested-With"] = "XMLHttpRequest",
             ["Borth"]            = borth,
         },
@@ -185,7 +203,7 @@ function M.resolve(iframeUrl, dubbing, page)
     if type(tracks) ~= "table" then return nil end
     -- the vkvideo CDN answers 403 without Origin → the source headers are
     -- mandatory
-    local headers = { ["Referer"] = iframeUrl, ["Origin"] = ALLOHA_ORIGIN }
+    local headers = { ["Referer"] = iframeUrl, ["Origin"] = origin }
     local out = {}
     for _, track in ipairs(tracks) do
         local quals = type(track) == "table" and track.quality or nil
