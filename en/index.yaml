@@ -67,6 +67,13 @@ sources:
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/freewebnovel.png"
     language: "en"
     requires: ["fetch", "urls", "catalog", "content", "meta"]
+  - id: "fucknovelpia"
+    name: "FuckNovelpia"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/fucknovelpia.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/fucknovelpia.png"
+    language: "en"
+    requires: ["fetch", "urls", "meta", "content"]
   - id: "hianimes"
     name: "Hianime"
     version: "1.1.0"
