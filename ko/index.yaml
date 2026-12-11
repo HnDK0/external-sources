@@ -1,0 +1,10 @@
+language: "ko"
+name: "Korean"
+sources:
+  - id: "novelpiafree"
+    name: "NovelPia (Free)"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/ko/novelpiafree.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelpia.png"
+    language: "ko"
+    requires: ["fetch", "urls", "meta", "content"]
