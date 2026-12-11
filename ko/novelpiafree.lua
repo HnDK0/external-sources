@@ -21,9 +21,11 @@
 --              .writer-tag .tag, img.cover_img, 연재/완결 in the bare
 --              div.ep-info-line (the writer block uses the same class with extra
 --              classes, so the exact-class pattern picks the status line).
---   Chapters : POST /proc/episode_list (novel_no, sort=, page=0-based) -> table of
---              tr.ep_style5 rows, 20 per page; `const max_page = "N"` is the total
---              page count; rows are oldest-first (page 0 = EP.1..20).
+--   Chapters : /proc/episode_list (novel_no, sort=, page=0-based; GET and POST are
+--              identical) -> table of tr.ep_style5 rows, 20 per page;
+--              `const max_page = "N"` is the total page count; rows are
+--              oldest-first (page 0 = EP.1..20). Pages are prefetched in
+--              parallel batches on the first parsePage call.
 --   Text     : POST /proc/viewer_data/<ep_no> -> JSON { s[] }. Without a
 --              Referer header the endpoint answers 200 with an empty body, so the
 --              viewer URL is passed explicitly. A PLUS (paid) episode answers the
@@ -38,7 +40,7 @@
 
 id       = "novelpiafree"
 name     = "NovelPia (Free)"
-version  = "1.0.0"
+version  = "1.0.1"
 baseUrl  = "https://novelpia.com"
 language = "ko"
 icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelpia.png"
@@ -247,10 +249,10 @@ end
 function getBookLastUpdate(bookUrl)
     local no = bookUrl and bookUrl:match("/novel/(%d+)")
     if not no then return nil end
-    local r = http_post(baseUrl .. "/proc/episode_list", "novel_no=" .. no .. "&sort=&page=0")
+    local r = http_get(episodeUrl(no, 0))
     if not r.success then return nil end
     local maxPage = tonumber(r.body:match('const max_page = "(%d+)"')) or 1
-    local last = http_post(baseUrl .. "/proc/episode_list", "novel_no=" .. no .. "&sort=&page=" .. (maxPage - 1))
+    local last = http_get(episodeUrl(no, maxPage - 1))
     if not last.success then return nil end
     local y, m, d
     for yy, mm, dd in last.body:gmatch("<b style='[^']*'>%s*(%d%d)%.(%d%d)%.(%d%d)%s*</b>") do
@@ -261,19 +263,33 @@ end
 
 -- ── Chapters ─────────────────────────────────────────────────────────────────
 
--- parsePage: the engine passes pages 1..N where 1 = oldest chapters; the site's
--- `page` parameter is 0-based, so site page = engine page - 1. Rows arrive
--- oldest-first (page 0 = EP.1..20), matching the engine order.
-function parsePage(bookUrl, page)
-    local no = bookUrl and bookUrl:match("/novel/(%d+)")
-    if not no then return { chapters = {}, totalPages = 1 } end
-    local sitePage = (page or 1) - 1
-    local r = http_post(baseUrl .. "/proc/episode_list", "novel_no=" .. no .. "&sort=&page=" .. sitePage)
-    if not r.success then return { chapters = {}, totalPages = 1 } end
+-- One episode-list page. GET answers byte-identically to POST (71821B on novel
+-- 81527), so the parallel prefetch below can use http_get_batch, which is GET-only.
+local function episodeUrl(no, sitePage)
+    return baseUrl .. "/proc/episode_list?novel_no=" .. no .. "&sort=&page=" .. sitePage
+end
 
-    local totalPages = tonumber(r.body:match('const max_page = "(%d+)"')) or 1
+-- The engine calls parsePage once per page, sequentially, so a per-page request
+-- costs a full round trip times the page count (80 pages ≈ 75s one by one).
+-- The first call therefore pulls every page up front in parallel batches, and
+-- the following calls are served from memory (novelfull's pattern).
+-- Pace measured on the live site with an 80-page novel: one page per call takes
+-- ~75s; 20-wide batches with a 150ms gap take ~25s in the app. The server slows
+-- every response as parallel width grows, so 32-wide is no faster, and 40-wide
+-- with no gap never failed either (no 429 seen up to 40). 20 + 150ms keeps 2x
+-- headroom under the widest burst that never failed.
+-- http_get_batch is 4-wide unless maxConcurrent says otherwise, so the batch
+-- size is passed explicitly or the "burst" is four requests at a time.
+local BURST_CHUNK  = 20
+local BURST_GAP_MS = 150
+
+-- Parsed chapters, not raw bodies: a 350-page novel would otherwise pin ~25MB
+-- of HTML for the whole chapter-list run.
+local _bursts = {} -- bookUrl → { pages = { [sitePage] = chapters }, totalPages = N }
+
+local function parseRows(body)
     local chapters = {}
-    for _, row in ipairs(html_select(r.body, "tr.ep_style5")) do
+    for _, row in ipairs(html_select(body, "tr.ep_style5")) do
         local titleEl = html_select_first(row.html, "b")
         -- data-episode-no lives on the <tr> itself, not in its innerHTML.
         local epNo = row:attr("data-episode-no")
@@ -288,7 +304,54 @@ function parsePage(bookUrl, page)
             chapters[#chapters + 1] = { title = title, url = baseUrl .. "/viewer/" .. epNo }
         end
     end
-    return { chapters = chapters, totalPages = totalPages }
+    return chapters
+end
+
+local function burstLoad(bookUrl, no, totalPages, firstBody)
+    local pages = { [0] = parseRows(firstBody) }
+    local first = 1
+    while first < totalPages do
+        local last = math.min(first + BURST_CHUNK - 1, totalPages - 1)
+        local urls = {}
+        for p = first, last do urls[#urls + 1] = episodeUrl(no, p) end
+        local rs = http_get_batch(urls, { maxConcurrent = BURST_CHUNK })
+        for i, res in ipairs(rs) do
+            if res.success then pages[first + i - 1] = parseRows(res.body) end
+        end
+        if last < totalPages - 1 then sleep(BURST_GAP_MS) end
+        first = last + 1
+    end
+    _bursts[bookUrl] = { pages = pages, totalPages = totalPages }
+end
+
+-- parsePage: the engine passes pages 1..N where 1 = oldest chapters; the site's
+-- `page` parameter is 0-based, so site page = engine page - 1. Rows arrive
+-- oldest-first (page 0 = EP.1..20), matching the engine order.
+function parsePage(bookUrl, page)
+    local no = bookUrl and bookUrl:match("/novel/(%d+)")
+    if not no then return { chapters = {}, totalPages = 1 } end
+    local sitePage = (page or 1) - 1
+
+    -- Hot path: the first call prefetched every page.
+    local burst = _bursts[bookUrl]
+    if burst then
+        local chapters = burst.pages[sitePage]
+        if chapters then
+            -- Missing pages (a failed batch item) fall through to the cold path.
+            if sitePage == burst.totalPages - 1 then _bursts[bookUrl] = nil end
+            return { chapters = chapters, totalPages = burst.totalPages }
+        end
+    end
+
+    local r = http_get(episodeUrl(no, sitePage))
+    if not r.success then return { chapters = {}, totalPages = 1 } end
+
+    local totalPages = tonumber(r.body:match('const max_page = "(%d+)"')) or 1
+    -- First call also learns the page count, so the rest is prefetched right away.
+    if sitePage == 0 and totalPages > 1 then
+        burstLoad(bookUrl, no, totalPages, r.body)
+    end
+    return { chapters = parseRows(r.body), totalPages = totalPages }
 end
 
 -- The viewer page HTML carries no text (it is loaded by XHR); the JSON endpoint
