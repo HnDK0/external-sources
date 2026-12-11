@@ -22,7 +22,7 @@ version      = "1.0.2"
 baseUrl      = "https://hackstore2.com"
 language     = "es"
 content_type = "video"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/hackstore2.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/hackstore2.png"
 search_filters = true
 
 local API = baseUrl .. "/api/rest"

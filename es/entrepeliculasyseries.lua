@@ -21,7 +21,7 @@ version      = "1.0.1"
 baseUrl      = "https://entrepeliculasyseries.nz"
 language     = "es"
 content_type = "video"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/entrepeliculasyseries.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/entrepeliculasyseries.png"
 search_filters = true
 
 local PAGE_TIMEOUT  = 15000
