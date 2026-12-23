@@ -4,23 +4,28 @@
 --   Catalog  : /search.php?sort=<sort>  (24 cards, <li class="book card-book">)
 --              pager: "Page X of Y" in .pager__status; the server clamps pages past
 --              1000 to page 1000, so X (not Y) decides hasNext.
---   Search   : the same page with &q=<query>.
+--   Search   : the same page with &q=<query> (without sort the site ranks
+--              by relevance).
 --   Filters  : sort / quality / country / status / genres_include[] / genres_exclude[]
---              / genre_mode / tags_include[] / tags_exclude[] / tag_mode /
+--              / genre_mode / tags_include[] / tags_exclude[] / tag_mode / feed /
 --              chapters_min / chapters_max / year_from / year_to / letter / author /
 --              uploader / translator_group / read_only / has_images  (all read from
 --              the advanced-search form and verified against live responses).
+--   Updates  : /updates.php?type=updates|new-novel&quality=...&country=...&page=N
+--              (release feed, 100 rows per site page, handed out 20 per call).
 --   Book     : /novel/<slug> — one <script type="application/ld+json"> Book block
 --              (name, description, author, genre, numberOfPages, datePublished,
 --              creativeWorkStatus, aggregateRating, alternateName, translationOfWork)
 --              plus DOM facts: .novel-hero__cover img (+ its onerror fallback — the
 --              CDN holds exactly one of cover.webp/cover.jpg per book), .flag-pill
 --              (KR/CN/JP), time.novel-upd-bar__dt, .low-tag.
---   Chapters : /chapter.php?hash=<hash>&ch=NNNN — the whole list ships in
---              #chapter-list, oldest first (3,480 chapters verified on one page);
+--   Chapters : /chapter.php?hash=<hash>&ch=NNNN — the list lives in
+--              #chapter-list, oldest first. Long books carry only the first
+--              rows inline (data-ssr-partial); the rest comes from
+--              /v2/api_chapter_list.php?hash=<hash>[&v=<version>].
 --              .ch-img-pill marks illustration chapters and appends 🖼 to the title.
---   Text     : #reader (<p> paragraphs). Inline <img> illustrations are dropped:
---              novel text mode has no image channel.
+--   Text     : #reader (<p> paragraphs, inline <img> illustrations are kept by
+--              html_text as <img src="..."/>).
 --   Cloudflare: catalog/book/search answer 200; chapter.php answers a JS challenge,
 --              so the engine's built-in CF bypass is required (no cf_options).
 --
@@ -31,7 +36,7 @@
 
 id       = "fucknovelpia"
 name     = "FuckNovelpia"
-version  = "1.0.0"
+version  = "1.0.1"
 baseUrl  = "https://fucknovelpia.com"
 language = "en"
 icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/fucknovelpia.png"
@@ -85,6 +90,13 @@ local function list(filters, key)
     return v
 end
 
+-- Keep only digits from a filter value ("1,200" -> "1200").
+local function digits(v)
+    if type(v) == "table" then v = v[1] end
+    if v == nil then return "" end
+    return (string.gsub(tostring(v), "%D", ""))
+end
+
 -- ── Catalog / search / filtered search ───────────────────────────────────────
 
 -- "Page 1000 of 1,345" -> requested_page_matches, total_pages.
@@ -121,6 +133,118 @@ local function fetchItems(url, page)
     return { items = items, hasNext = hasNext }
 end
 
+-- ── Release feed (/updates.php) ──────────────────────────────────────────────
+
+local function nowMs()
+    if os_time then
+        local ok, v = pcall(os_time)
+        if ok and type(v) == "number" then return v end
+    end
+    return os.time() * 1000
+end
+
+-- Catalog requests fail quietly: the app shows its own error/CF UI.
+local function quietFetch(url)
+    local r = http_get(url)
+    if r and r.success and r.body and r.body ~= "" then return r.body end
+    if type(log_error) == "function" then
+        log_error("fucknovelpia: request failed for " .. tostring(url))
+    end
+    return nil
+end
+
+local function parseUpdateRows(body)
+    local items = {}
+    for _, row in ipairs(html_select(body, "tr.rt-item-row")) do
+        local a = html_select_first(row.html, "a.rt-series__link")
+        local href = a and a.href or ""
+        if string.find(href, "/novel/", 1, true) then
+            local t = html_select_first(row.html, ".rt-title")
+            local title = t and string_clean(t.text) or ""
+            if title ~= "" then
+                items[#items + 1] = {
+                    title = title,
+                    url   = absUrl(href),
+                    cover = absUrl(html_attr(row.html, "img", "src")),
+                }
+            end
+        end
+    end
+    return items
+end
+
+local function updateHasNext(body)
+    if #html_select(body, "a[rel=next]") > 0 then return true end
+    local seen, total = pageInfo(body)
+    return seen ~= nil and total > seen
+end
+
+-- The feed is long (100 rows per site page), so it is handed out in chunks:
+-- each call returns 20 novels and reads more site pages only when needed.
+local UPDATES_CHUNK     = 20
+local UPDATES_MAX_FETCH = 5
+local UPDATES_BUDGET_MS = 30 * 1000
+local _updates = nil
+
+local function loadUpdates(feedType, quality, country, index)
+    index = tonumber(index) or 0
+    if feedType ~= "updates" and feedType ~= "new-novel" then feedType = "all" end
+    quality = string.lower(tostring(quality or ""))
+    if quality ~= "standard" and quality ~= "low" then quality = "all" end
+    country = string.lower(tostring(country or ""))
+    if country ~= "korea" and country ~= "china" and country ~= "japan" then country = "" end
+    local key = feedType .. "|" .. quality .. "|" .. country
+
+    if index == 0 or not _updates or _updates.key ~= key then
+        _updates = { key = key, items = {}, seen = {}, nextPage = 1, done = false }
+    end
+    local feed = _updates
+
+    local need = (index + 1) * UPDATES_CHUNK
+    local startedAt, fetches, failed = nowMs(), 0, false
+
+    while #feed.items < need and not feed.done do
+        if fetches >= UPDATES_MAX_FETCH or (fetches > 0 and (nowMs() - startedAt) >= UPDATES_BUDGET_MS) then
+            break
+        end
+        fetches = fetches + 1
+
+        local parts = {}
+        if feedType ~= "all" then parts[#parts + 1] = "type=" .. url_encode(feedType) end
+        if quality ~= "all" then parts[#parts + 1] = "quality=" .. url_encode(quality) end
+        if country ~= "" then parts[#parts + 1] = "country=" .. url_encode(country) end
+        if feed.nextPage > 1 then parts[#parts + 1] = "page=" .. feed.nextPage end
+        local url = baseUrl .. "/updates.php"
+        if #parts > 0 then url = url .. "?" .. table.concat(parts, "&") end
+
+        local body = quietFetch(url)
+        if not body then
+            failed = true
+            break
+        end
+
+        local rows = parseUpdateRows(body)
+        for _, row in ipairs(rows) do
+            if not feed.seen[row.url] then
+                feed.seen[row.url] = true
+                feed.items[#feed.items + 1] = row
+            end
+        end
+        feed.nextPage = feed.nextPage + 1
+        if #rows == 0 or not updateHasNext(body) then feed.done = true end
+    end
+
+    -- A failed request serves nothing for this chunk; cached rows stay so the
+    -- next call continues from the page that failed.
+    if failed then return { items = {}, hasNext = false } end
+
+    local items = {}
+    for i = index * UPDATES_CHUNK + 1, math.min(#feed.items, need) do
+        items[#items + 1] = feed.items[i]
+    end
+    return { items = items, hasNext = (#feed.items > need) or (not feed.done) }
+end
+
 local function buildUrl(index, filters)
     local page = (index or 0) + 1
     local parts = {
@@ -134,16 +258,29 @@ local function buildUrl(index, filters)
 
     add("q", scalar(filters, "_query"))
     for _, key in ipairs({
-        "quality", "country", "status", "genre_mode", "tag_mode",
-        "chapters_min", "chapters_max", "year_from", "year_to", "letter",
+        "quality", "country", "status", "genre_mode", "tag_mode", "letter",
         "author", "uploader", "translator_group", "read_only",
     }) do
         add(key, scalar(filters, key))
     end
+    for _, key in ipairs({ "chapters_min", "chapters_max", "year_from", "year_to" }) do
+        add(key, digits(filters and filters[key]))
+    end
     for _, v in ipairs(list(filters, "genres_included")) do add("genres_include[]", v) end
     for _, v in ipairs(list(filters, "genres_excluded")) do add("genres_exclude[]", v) end
     for _, v in ipairs(list(filters, "tags_included")) do add("tags_include[]", v) end
-    for _, v in ipairs(list(filters, "tags_excluded")) do add("tags_exclude[]", v) end
+    local excluded, seenExcluded = {}, {}
+    local function addExcluded(v)
+        if v == nil or v == "" then return end
+        local s = tostring(v)
+        if not seenExcluded[s] then
+            seenExcluded[s] = true
+            excluded[#excluded + 1] = s
+        end
+    end
+    for _, v in ipairs(list(filters, "tags_excluded")) do addExcluded(v) end
+    for _, v in ipairs(list(filters, "exclude_tags_included")) do addExcluded(v) end
+    for _, v in ipairs(excluded) do add("tags_exclude[]", v) end
     if scalar(filters, "has_images") == "true" then add("has_images", "1") end
 
     return baseUrl .. "/search.php?" .. table.concat(parts, "&"), page
@@ -159,7 +296,33 @@ function getCatalogSearch(index, query)
 end
 
 function getCatalogFiltered(index, filters)
-    local url, page = buildUrl(index, filters)
+    index = tonumber(index) or 0
+    filters = filters or {}
+    local query = scalar(filters, "_query") or ""
+    local sort = scalar(filters, "sort") or ""
+
+    if sort == "" then
+        sort = query ~= "" and "relevance" or "popular"
+    elseif sort == "relevance" and query == "" then
+        sort = "popular"
+    elseif sort == "updates" and query ~= "" then
+        -- The release feed has no search box; keep the search on search.php.
+        sort = "relevance"
+    end
+
+    if sort == "updates" then
+        return loadUpdates(
+            scalar(filters, "feed") or "all",
+            scalar(filters, "quality") or "all",
+            scalar(filters, "country") or "",
+            index
+        )
+    end
+
+    local effective = {}
+    for k, v in pairs(filters) do effective[k] = v end
+    effective.sort = sort
+    local url, page = buildUrl(index, effective)
     return fetchItems(url, page)
 end
 
@@ -313,23 +476,234 @@ end
 
 -- ── Chapters ─────────────────────────────────────────────────────────────────
 
-function getChapterList(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then
-        log_error("fucknovelpia: getChapterList failed for " .. tostring(bookUrl))
-        return {}
+-- Long books carry only the first rows inline and the list address returns the
+-- rest: {"chapters":[{"n":1,"key":"0001","label":"Chapter 1","img":1}, ...]}.
+local LIST_API = "/v2/api_chapter_list.php"
+
+local function failReason(r)
+    if type(r) ~= "table" then return "no response" end
+    if r.success then return "the site returned an empty page" end
+    local code = tonumber(r.code)
+    if code and code > 0 then
+        if code == 429 then return "HTTP 429: too many requests" end
+        return "HTTP " .. string.format("%d", code)
+    end
+    local netReasons = {
+        Timeout = "timed out",
+        DnsFailure = "server not found",
+        ResponseTooLarge = "response too large",
+        Network = "network error",
+    }
+    return netReasons[r.errorType] or tostring(r.errorType or "network error")
+end
+
+-- Number kept in a text or attribute ("12,553" -> 12553); nil when not numeric.
+local function toCount(text)
+    return tonumber((string.gsub(text or "", "[%s,]", "")))
+end
+
+-- Number or text from the JSON as text (7 -> "7", "0001" -> "0001").
+local function asText(v)
+    if type(v) == "number" then
+        if v == math.floor(v) then return string.format("%d", v) end
+        return tostring(v)
+    end
+    if type(v) == "string" then return v end
+    return ""
+end
+
+local function oldestFirst(rows)
+    local n = #rows
+    if n > 1 and rows[1].num and rows[n].num and rows[1].num > rows[n].num then
+        local reversed = {}
+        for i = n, 1, -1 do reversed[#reversed + 1] = rows[i] end
+        rows = reversed
+    end
+    return rows
+end
+
+-- Chapter rows carried by the page itself, oldest first.
+local function chapterRows(src)
+    local rows = {}
+    for _, li in ipairs(html_select(src, "#chapter-list li")) do
+        local a = html_select_first(li.html, "a[href]")
+        if a and a.href and a.href ~= "" then
+            local url = absUrl(a.href)
+            if url ~= "" then
+                local num = tonumber(li:attr("data-ch"))
+                local label = html_select_first(a.html, "span.ch-list__lbl")
+                local title = label and string_clean(label.text) or string_clean(a.text)
+                if title == "" then title = "Chapter " .. (num and asText(num) or "") end
+                -- The IMG pill marks chapters that carry illustrations.
+                if html_select_first(a.html, ".ch-img-pill") then title = title .. " 🖼" end
+                rows[#rows + 1] = { title = title, url = url, num = num }
+            end
+        end
+    end
+    return oldestFirst(rows)
+end
+
+-- What the book page says about its chapter list (rows, hash, version, total,
+-- whether the list is partial, last update time).
+local function readList(body)
+    local main = html_select_first(body, "main[data-novel-hash]")
+    local pageHtml = main and main.html or body
+    local function mainAttr(name)
+        if not main then return "" end
+        local v = main:attr(name)
+        return v and string_trim(v) or ""
     end
 
+    local rows = chapterRows(pageHtml)
     local chapters = {}
-    for _, a in ipairs(html_select(body, "#chapter-list li a[href]")) do
-        local url = absUrl(a.href)
-        if url ~= "" then
-            local label = html_select_first(a.html, "span.ch-list__lbl")
-            local title = label and string_clean(label.text) or string_clean(a.text)
-            -- The IMG pill marks chapters that carry illustrations.
-            if html_select_first(a.html, ".ch-img-pill") then title = title .. " 🖼" end
-            chapters[#chapters + 1] = { title = title, url = url }
+    for _, row in ipairs(rows) do
+        chapters[#chapters + 1] = { title = row.title, url = row.url }
+    end
+
+    local hash = mainAttr("data-novel-hash")
+    if hash == "" and chapters[1] then
+        hash = string.match(chapters[1].url, "[?&]hash=([^&#]+)") or ""
+    end
+    local version = mainAttr("data-novel-version")
+    if version == "" then version = "main" end
+
+    local flag = string.lower(string_trim(html_attr(pageHtml, "#chapter-list", "data-ssr-partial") or ""))
+    local flagged = (flag == "1" or flag == "true")
+    local declared = toCount(html_attr(pageHtml, "#chapter-list", "data-ssr-total"))
+    if not declared or declared <= 0 then
+        declared = toCount(mainAttr("data-novel-total")) or 0
+    end
+
+    local updated = html_attr(body, "time.novel-upd-bar__dt", "datetime")
+    if updated == "" then updated = html_attr(body, ".novel-upd-bar__dt", "datetime") end
+    if updated == "" then updated = html_attr(body, "time[datetime]", "datetime") end
+
+    return {
+        chapters = chapters,
+        hash = hash,
+        version = version,
+        total = math.max(declared, #chapters),
+        flagged = flagged,
+        partial = flagged or declared > #chapters,
+        updated = string_trim(updated),
+    }
+end
+
+-- Chapters from the list API answer, using the same plain chapter URLs.
+local function apiEntries(data, info)
+    local items = type(data) == "table" and data.chapters or nil
+    if type(items) ~= "table" then return nil end
+
+    local head = baseUrl .. "/chapter.php?hash=" .. url_encode(info.hash) .. "&ch="
+    local tail = info.version ~= "main" and ("&v=" .. url_encode(info.version)) or ""
+
+    local rows, seen = {}, {}
+    for i = 1, #items do
+        local it = items[i]
+        local key, num, label, img = "", nil, "", nil
+        if type(it) == "table" then
+            key = string_trim(asText(it.key))
+            num = tonumber(it.n)
+            label = string_trim((string.gsub(asText(it.label), "%s+", " ")))
+            img = it.img
         end
+        if key ~= "" then
+            local url = head .. url_encode(key) .. tail
+            if not seen[url] then
+                seen[url] = true
+                local shown = (num and num >= 0) and asText(num) or (string.gsub(key, "^0+", ""))
+                if shown == "" then shown = "0" end
+                if label == "" then label = "Chapter " .. shown end
+                if img == true or img == 1 or img == "1" then label = label .. " 🖼" end
+                rows[#rows + 1] = { title = label, url = url, num = num }
+            end
+        end
+    end
+    rows = oldestFirst(rows)
+
+    local chapters = {}
+    for _, row in ipairs(rows) do
+        chapters[#chapters + 1] = { title = row.title, url = row.url }
+    end
+    return chapters
+end
+
+-- Full chapter list from the list API; returns chapters or nil and an English reason.
+local function loadFullList(bookUrl, info)
+    if info.hash == "" then return nil, "the page does not identify the book" end
+
+    local url = baseUrl .. LIST_API .. "?hash=" .. url_encode(info.hash)
+    if info.version ~= "main" then url = url .. "&v=" .. url_encode(info.version) end
+    local config = {
+        headers = {
+            Accept = "application/json, text/plain, */*",
+            Referer = bookUrl,
+        },
+    }
+
+    local r = http_get(url, config)
+    -- One retry on a server error or a dropped connection.
+    if r and not r.success then
+        local code = tonumber(r.code) or 0
+        if (code >= 500 and code <= 599) or r.errorType == "Network" then
+            if type(sleep) == "function" then sleep(1500) end
+            r = http_get(url, config)
+        end
+    end
+    if not (r and r.success and r.body and r.body ~= "") then
+        return nil, failReason(r)
+    end
+
+    local ok, data = pcall(json_parse, r.body)
+    if not ok or type(data) ~= "table" then
+        return nil, "the site did not answer with a chapter list"
+    end
+    local chapters = apiEntries(data, info)
+    if not chapters or #chapters == 0 then
+        return nil, "the chapter list came back empty"
+    end
+    return chapters
+end
+
+-- Direct http_get on purpose: a cached page would hide new chapters.
+function getChapterList(bookUrl)
+    local r = http_get(bookUrl)
+    if not r or not r.success or not r.body or r.body == "" then
+        log_error("fucknovelpia: could not load the book page for chapters: " .. tostring(bookUrl))
+        if type(show_error) == "function" then
+            show_error("FuckNovelpia", "Could not load the book page (" .. failReason(r) .. ").", bookUrl)
+        end
+        return nil
+    end
+    local body = r.body
+    local info = readList(body)
+    local chapters = info.chapters
+
+    if info.partial then
+        local full, why = loadFullList(bookUrl, info)
+        if full and #full > 0 and #full >= #chapters then
+            chapters = full
+        elseif info.flagged or #chapters == 0 then
+            -- Never return a short list here: the app would store the book as
+            -- if it had no more chapters.
+            log_error("fucknovelpia: partial chapter list (" .. #chapters .. " of " .. info.total
+                .. ") and the full list failed for " .. tostring(bookUrl)
+                .. (why and (" (" .. why .. ")") or ""))
+            if type(show_error) == "function" then
+                show_error("FuckNovelpia",
+                    "The book page shows only part of its chapter list and the full list could not be loaded ("
+                    .. (why or "unknown reason") .. "). Try again later.", bookUrl)
+            end
+            return nil
+        end
+    end
+
+    if #chapters == 0 then
+        log_error("fucknovelpia: 0 chapters in " .. tostring(bookUrl))
+        if type(show_error) == "function" then
+            show_error("FuckNovelpia", "The book page did not contain a chapter list. Open it in the app browser to see what the site shows.", bookUrl)
+        end
+        return nil
     end
     return chapters
 end
@@ -337,10 +711,17 @@ end
 -- Direct http_get on purpose: a cached page would hide chapter updates.
 function getChapterListHash(bookUrl)
     local r = http_get(bookUrl)
-    if not r.success then return nil end
-    local anchors = html_select(r.body, "#chapter-list li a[href]")
-    local last = anchors[#anchors]
-    return last and absUrl(last.href) or nil
+    if not r or not r.success or not r.body or r.body == "" then return nil end
+    local info = readList(r.body)
+    if info.partial then
+        -- The first rows of a partial list do not change when chapters are
+        -- added; the declared total and the last update time do.
+        if info.total <= 0 then return nil end
+        return string.format("%d", math.floor(info.total)) .. ":" .. info.updated .. ":partial"
+    end
+    local chapters = info.chapters
+    if #chapters == 0 then return nil end
+    return #chapters .. ":" .. chapters[#chapters].url
 end
 
 function getChapterText(html, url)
@@ -660,6 +1041,19 @@ function getFilterList()
                 { value = "chapters_asc", label = "Fewest chapters" },
                 { value = "year_desc",    label = "Year (newest)" },
                 { value = "year_asc",     label = "Year (oldest)" },
+                { value = "relevance",    label = "Best match (needs search text)" },
+                { value = "updates",      label = "Release feed (20 at a time)" },
+            },
+        },
+        {
+            type         = "select",
+            key          = "feed",
+            label        = "Feed (only for the release feed)",
+            defaultValue = "all",
+            options = {
+                { value = "all",       label = "All releases" },
+                { value = "updates",   label = "Novel updates" },
+                { value = "new-novel", label = "New novels" },
             },
         },
         {
@@ -718,6 +1112,13 @@ function getFilterList()
             type        = "tag_input",
             key         = "tags",
             label       = "Tags",
+            allowCustom = true,
+            options     = TAG_OPTIONS,
+        },
+        {
+            type        = "tag_input",
+            key         = "exclude_tags",
+            label       = "Exclude tags",
             allowCustom = true,
             options     = TAG_OPTIONS,
         },
