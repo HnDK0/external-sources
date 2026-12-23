@@ -1,6 +1,13 @@
 language: "Mtl"
 name: "Mtl"
 sources:
+  - id: "fanfiction_net"
+    name: "FanFiction.net"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/mtl/fanfiction_net.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/fanfiction_net.png"
+    language: "Mtl"
+    requires: ["urls", "catalog", "meta", "content"]
   - id: "ranovel"
     name: "Ranovel"
     version: "1.0.1"

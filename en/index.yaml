@@ -17,6 +17,13 @@ sources:
     language: "en"
     content_type: "manga"
     requires: ["fetch"]
+  - id: "azurechronicles"
+    name: "Azure Chronicles"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/azurechronicles.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/azurechronicles.png"
+    language: "en"
+    requires: ["urls", "catalog", "meta"]
   - id: "botitranslation"
     name: "BotiTranslation"
     version: "1.0.0"
@@ -39,6 +46,20 @@ sources:
     language: "en"
     content_type: "manga"
     requires: ["chikari"]
+  - id: "daotekno"
+    name: "DaoTekno"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/daotekno.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/daotekno.png"
+    language: "en"
+    requires: ["urls", "catalog"]
+  - id: "dreamytranslations"
+    name: "Dreamy Translations"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/dreamytranslations.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/dreamytranslations.png"
+    language: "en"
+    requires: ["meta"]
   - id: "empirenovel"
     name: "Empire Novel"
     version: "2.4.2"
@@ -205,6 +226,13 @@ sources:
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelping.png"
     language: "en"
     requires: ["fetch", "urls", "catalog", "content", "meta"]
+  - id: "novelzhen"
+    name: "Novelzhen"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/novelzhen.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelzhen.png"
+    language: "en"
+    requires: ["urls", "catalog", "meta"]
   - id: "ranobes"
     name: "Ranobes"
     version: "1.1.3"
@@ -235,18 +263,18 @@ sources:
     requires: ["urls", "catalog", "content", "meta"]
   - id: "scribblehub"
     name: "ScribbleHub"
-    version: "1.0.7"
+    version: "1.0.8"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/scribblehub.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/scribblehub.png"
     language: "en"
-    requires: ["urls", "catalog", "fetch", "content", "meta"]
+    requires: ["urls", "catalog", "content", "meta"]
   - id: "webnovel"
     name: "WebNovel"
-    version: "2.0.2"
+    version: "2.0.3"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/en/webnovel.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/webnovel.png"
     language: "en"
-    requires: ["urls", "catalog", "fetch", "content", "meta"]
+    requires: ["urls", "catalog", "content", "meta"]
   - id: "wuxiabox"
     name: "WuxiaBox"
     version: "1.0.2"
