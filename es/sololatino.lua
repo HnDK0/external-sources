@@ -30,7 +30,7 @@
 
 id           = "sololatino"
 name         = "SoloLatino"
-version      = "1.0.1"
+version      = "1.0.2"
 baseUrl      = "https://sololatino.net"
 language     = "es"
 content_type = "video"
@@ -41,6 +41,64 @@ local PAGE_TIMEOUT  = 15000
 local EMBED_TIMEOUT = 20000
 
 local SECTIONS = { peliculas = true, series = true, animes = true, doramas = true }
+
+-- Pages carrying query parameters answer 403 without browser navigation headers.
+local PAGE_HEADERS = {
+    ["Sec-Fetch-Dest"] = "document",
+    ["Sec-Fetch-Mode"] = "navigate",
+    ["Sec-Fetch-Site"] = "same-origin",
+}
+
+local GENRE_LIST = {
+    { "accion", "Acción" }, { "animacion", "Animación" }, { "anime", "Anime" },
+    { "aventura", "Aventura" }, { "belica", "Bélica" }, { "ciencia-ficcion", "Ciencia Ficción" },
+    { "comedia", "Comedia" }, { "crimen", "Crimen" }, { "documental", "Documental" },
+    { "drama", "Drama" }, { "familia", "Familia" }, { "fantasia", "Fantasía" },
+    { "historia", "Historia" }, { "misterio", "Misterio" }, { "musica", "Música" },
+    { "romance", "Romance" }, { "suspense", "Suspense" }, { "terror", "Terror" },
+    { "western", "Western" },
+}
+local GENRE_SET = {}
+for _, g in ipairs(GENRE_LIST) do GENRE_SET[g[1]] = true end
+
+local PLATFORM_LIST = {
+    { "netflix", "Netflix" }, { "amazon-prime-video", "Amazon Prime Video" },
+    { "tokyo-mx", "Tokyo Mx" }, { "disney", "Disney+" }, { "apple-tv", "Apple TV+" },
+    { "tv-tokyo", "Tv Tokyo" }, { "at-x", "At-X" }, { "hbo-max", "HBO Max" },
+    { "hbo", "HBO" }, { "bs11", "Bs11" }, { "nbc", "Nbc" }, { "hulu", "Hulu" },
+}
+local PLATFORM_SET = {}
+for _, p in ipairs(PLATFORM_LIST) do PLATFORM_SET[p[1]] = true end
+
+local SORT_OPTIONS = {
+    { "updated",  "Más recientes" },
+    { "popular",  "Más populares" },
+    { "rating",   "Mejor nota" },
+    { "az",       "A-Z" },
+    { "año-desc", "Año: nuevo a viejo" },
+    { "año-asc",  "Año: viejo a nuevo" },
+    { "za",       "Z-A" },
+}
+local SORT_SET = {}
+for _, s in ipairs(SORT_OPTIONS) do SORT_SET[s[1]] = true end
+
+local PLATFORM_ORDEN = {
+    updated = "recientes", popular = "popularidad", rating = "nota",
+    az = "az", ["año-desc"] = "año-desc", ["año-asc"] = "año-asc", za = "za",
+}
+
+local RATING_OPTIONS = {
+    { "0", "Todas" }, { "9", "★ 9+ Obra maestra" }, { "8", "★ 8+ Excelente" },
+    { "7", "★ 7+ Muy buena" }, { "6", "★ 6+ Buena" }, { "5", "★ 5+ Regular" },
+}
+local RATING_SET = {}
+for _, r in ipairs(RATING_OPTIONS) do RATING_SET[r[1]] = true end
+
+local function validYear(y)
+    if y == "0" then return true end
+    local n = tonumber(y)
+    return y:match("^%d%d%d%d$") ~= nil and n ~= nil and n >= 1925 and n <= 2026
+end
 
 local libErr = nil
 local HAS_LIBS = type(require_lib) == "function"
@@ -133,21 +191,63 @@ local function parseCards(body)
     return items
 end
 
-local function sectionPage(section, page)
-    local body = FETCH.page(baseUrl .. "/" .. section .. "?page=" .. page, { timeout = PAGE_TIMEOUT })
+local function hasNextPage(body, page)
+    return body:find("page=" .. (page + 1) .. "[^%d]") ~= nil
+end
+
+local function sectionPage(section, page, filters)
+    filters = filters or {}
+    local params = {}
+    if filters.genre and filters.genre ~= "" then
+        params[#params + 1] = "genero=" .. CAT.urlEncode(filters.genre)
+    end
+    if filters.year and filters.year ~= "0" then
+        params[#params + 1] = CAT.urlEncode("año") .. "=" .. CAT.urlEncode(filters.year)
+    end
+    if filters.rating and filters.rating ~= "0" then
+        params[#params + 1] = "nota=" .. CAT.urlEncode(filters.rating)
+    end
+    if filters.sort and filters.sort ~= "" then
+        params[#params + 1] = "sort=" .. CAT.urlEncode(filters.sort)
+    end
+    params[#params + 1] = "page=" .. page
+    local url = baseUrl .. "/" .. section .. "?" .. table.concat(params, "&")
+    local body = FETCH.page(url, { timeout = PAGE_TIMEOUT, headers = PAGE_HEADERS })
     if not body then return {}, false end
     local items = parseCards(body)
-    local hasNext = #items > 0 and body:find("?page=" .. (page + 1), 1, true) ~= nil
+    local hasNext = #items > 0 and hasNextPage(body, page)
+    return items, hasNext
+end
+
+-- /red/<slug> accepts año/nota/orden only (no genero, no section).
+local function platformPage(platform, page, filters)
+    filters = filters or {}
+    local params = {}
+    local sort = filters.sort or "updated"
+    local orden = PLATFORM_ORDEN[sort] or "recientes"
+    params[#params + 1] = "orden=" .. CAT.urlEncode(orden)
+    if filters.year and filters.year ~= "0" then
+        params[#params + 1] = CAT.urlEncode("año") .. "=" .. CAT.urlEncode(filters.year)
+    end
+    if filters.rating and filters.rating ~= "0" then
+        params[#params + 1] = "nota=" .. CAT.urlEncode(filters.rating)
+    end
+    params[#params + 1] = "page=" .. page
+    local url = baseUrl .. "/red/" .. platform .. "?" .. table.concat(params, "&")
+    local body = FETCH.page(url, { timeout = PAGE_TIMEOUT, headers = PAGE_HEADERS })
+    if not body then return {}, false end
+    local items = parseCards(body)
+    local hasNext = #items > 0 and hasNextPage(body, page)
     return items, hasNext
 end
 
 local function searchPage(query, page)
     local url = baseUrl .. "/buscar?q=" .. CAT.urlEncode(query)
     if page > 1 then url = url .. "&page=" .. page end
-    local body = FETCH.page(url, { timeout = PAGE_TIMEOUT })
+    local body = FETCH.page(url, { timeout = PAGE_TIMEOUT, headers = PAGE_HEADERS })
     if not body then return {}, false end
     local items = parseCards(body)
-    return items, #items > 0 and body:find("?page=" .. (page + 1), 1, true) ~= nil
+    return items, #items > 0 and hasNextPage(body, page)
 end
 
 function getCatalogList(index)
@@ -165,6 +265,26 @@ end
 
 function getFilterList()
     ensureLibs()
+    local genreOptions = { { value = "", label = "Todos" } }
+    for _, g in ipairs(GENRE_LIST) do
+        genreOptions[#genreOptions + 1] = { value = g[1], label = g[2] }
+    end
+    local platformOptions = { { value = "", label = "Todas" } }
+    for _, p in ipairs(PLATFORM_LIST) do
+        platformOptions[#platformOptions + 1] = { value = p[1], label = p[2] }
+    end
+    local yearOptions = { { value = "0", label = "Todos" } }
+    for y = 2026, 1925, -1 do
+        yearOptions[#yearOptions + 1] = { value = tostring(y), label = tostring(y) }
+    end
+    local ratingOptions = {}
+    for _, r in ipairs(RATING_OPTIONS) do
+        ratingOptions[#ratingOptions + 1] = { value = r[1], label = r[2] }
+    end
+    local sortOptions = {}
+    for _, s in ipairs(SORT_OPTIONS) do
+        sortOptions[#sortOptions + 1] = { value = s[1], label = s[2] }
+    end
     return {
         { type = "select", key = "section", label = "Sección", defaultValue = "peliculas",
           options = {
@@ -173,6 +293,11 @@ function getFilterList()
               { value = "animes",    label = "Animes" },
               { value = "doramas",   label = "Doramas" },
           } },
+        { type = "select", key = "genre", label = "Género", defaultValue = "", options = genreOptions },
+        { type = "select", key = "platform", label = "Plataforma", defaultValue = "", options = platformOptions },
+        { type = "select", key = "year", label = "Año", defaultValue = "0", options = yearOptions },
+        { type = "select", key = "rating", label = "Nota", defaultValue = "0", options = ratingOptions },
+        { type = "select", key = "sort", label = "Orden", defaultValue = "updated", options = sortOptions },
     }
 end
 
@@ -185,11 +310,25 @@ function getCatalogFiltered(index, filters)
     local q = filters["_query"]
     if type(q) == "table" then q = q[1] end
 
+    local genre = filters["genre"] or ""
+    if not GENRE_SET[genre] then genre = "" end
+    local platform = filters["platform"] or ""
+    if not PLATFORM_SET[platform] then platform = "" end
+    local year = tostring(filters["year"] or "0")
+    if not validYear(year) then year = "0" end
+    local rating = tostring(filters["rating"] or "0")
+    if not RATING_SET[rating] then rating = "0" end
+    local sort = filters["sort"] or "updated"
+    if not SORT_SET[sort] then sort = "updated" end
+
+    local page = CAT.nextIndex(index)
     local items, hasNext
     if type(q) == "string" and q ~= "" then
-        items, hasNext = searchPage(q, CAT.nextIndex(index))
+        items, hasNext = searchPage(q, page)
+    elseif platform ~= "" then
+        items, hasNext = platformPage(platform, page, { year = year, rating = rating, sort = sort })
     else
-        items, hasNext = sectionPage(section, CAT.nextIndex(index))
+        items, hasNext = sectionPage(section, page, { genre = genre, year = year, rating = rating, sort = sort })
     end
     return { items = items, hasNext = hasNext }
 end

@@ -17,7 +17,7 @@
 
 id           = "entrepeliculasyseries"
 name         = "EntrePeliculasySeries"
-version      = "1.0.1"
+version      = "1.0.2"
 baseUrl      = "https://entrepeliculasyseries.nz"
 language     = "es"
 content_type = "video"
@@ -34,6 +34,17 @@ local DETAIL = {
     animes    = "anime",
 }
 local API_TYPE = { pelicula = "pelicula", serie = "serie", anime = "anime" }
+
+local GENRE_LIST = {
+    { "accion", "Acción" }, { "animacion", "Animación" }, { "aventura", "Aventura" },
+    { "belica", "Bélica" }, { "ciencia-ficcion", "Ciencia Ficción" }, { "comedia", "Comedia" },
+    { "crimen", "Crimen" }, { "documental", "Documental" }, { "drama", "Drama" },
+    { "fantasia", "Fantasía" }, { "familia", "Familia" }, { "guerra", "Guerra" },
+    { "historia", "Historia" }, { "romance", "Romance" }, { "suspense", "Suspense" },
+    { "terror", "Terror" }, { "western", "Western" }, { "misterio", "Misterio" },
+}
+local GENRE_SET = {}
+for _, g in ipairs(GENRE_LIST) do GENRE_SET[g[1]] = true end
 
 local libErr = nil
 local HAS_LIBS = type(require_lib) == "function"
@@ -125,12 +136,22 @@ end
 
 function getFilterList()
     ensureLibs()
+    local genreOptions = { { value = "", label = "Todos" } }
+    for _, g in ipairs(GENRE_LIST) do
+        genreOptions[#genreOptions + 1] = { value = g[1], label = g[2] }
+    end
     return {
         { type = "select", key = "section", label = "Sección", defaultValue = "peliculas",
           options = {
               { value = "peliculas", label = "Películas" },
               { value = "series",    label = "Series" },
               { value = "animes",    label = "Animes" },
+          } },
+        { type = "select", key = "genre", label = "Género", defaultValue = "", options = genreOptions },
+        { type = "select", key = "sort", label = "Orden", defaultValue = "recientes",
+          options = {
+              { value = "recientes", label = "Recientes" },
+              { value = "populares", label = "Populares" },
           } },
     }
 end
@@ -144,11 +165,22 @@ function getCatalogFiltered(index, filters)
     local q = filters["_query"]
     if type(q) == "table" then q = q[1] end
 
+    local genre = filters["genre"] or ""
+    if not GENRE_SET[genre] then genre = "" end
+    local sort = filters["sort"] or "recientes"
+    if sort ~= "populares" then sort = "recientes" end
+
+    local page = CAT.nextIndex(index)
     local items, hasNext
     if type(q) == "string" and q ~= "" then
-        items, hasNext = searchPage(q, CAT.nextIndex(index))
+        items, hasNext = searchPage(q, page)
+    elseif genre ~= "" then
+        -- genre pages only exist for movies and have no popular variant
+        items, hasNext = cataloguePage("generos/" .. genre, page)
+    elseif sort == "populares" then
+        items, hasNext = cataloguePage(section .. "/populares", page)
     else
-        items, hasNext = cataloguePage(section, CAT.nextIndex(index))
+        items, hasNext = cataloguePage(section, page)
     end
     return { items = items, hasNext = hasNext }
 end

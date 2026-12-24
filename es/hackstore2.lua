@@ -18,7 +18,7 @@
 
 id           = "hackstore2"
 name         = "Hackstore2"
-version      = "1.0.2"
+version      = "1.0.3"
 baseUrl      = "https://hackstore2.com"
 language     = "es"
 content_type = "video"
@@ -112,8 +112,19 @@ local function parseItems(data)
     return items
 end
 
-local function listingPage(apiType, page)
-    local data = apiGet("/listing?post_type=" .. apiType .. "&page=" .. page)
+local function listingPage(apiType, page, opts)
+    opts = opts or {}
+    local path = "/listing?post_type=" .. apiType .. "&page=" .. page
+    if opts.genres and #opts.genres > 0 then
+        path = path .. "&genres=" .. CAT.urlEncode(table.concat(opts.genres, ","))
+    end
+    if opts.years and #opts.years > 0 then
+        path = path .. "&years=" .. CAT.urlEncode(table.concat(opts.years, ","))
+    end
+    if opts.order and opts.order ~= "" then
+        path = path .. "&order=" .. CAT.urlEncode(opts.order)
+    end
+    local data = apiGet(path)
     local pag = data and data.pagination or {}
     local hasNext = #parseItems(data) > 0 and tonumber(pag.current_page or 0) < tonumber(pag.last_page or 0)
     return parseItems(data), hasNext
@@ -146,16 +157,95 @@ function getCatalogSearch(index, query)
     return { items = items, hasNext = hasNext }
 end
 
+-- =====================================================================
+-- Filter taxonomies (window.hackstore.datas on the home page)
+-- =====================================================================
+
+local function decodeName(raw)
+    local s = raw:gsub("\\u(%x%x%x%x)", function(h)
+        local cp = tonumber(h, 16)
+        if cp < 0x80 then return string.char(cp) end
+        if cp < 0x800 then
+            return string.char(0xC0 + math.floor(cp / 64), 0x80 + cp % 64)
+        end
+        return string.char(
+            0xE0 + math.floor(cp / 4096),
+            0x80 + math.floor(cp / 64) % 64,
+            0x80 + cp % 64
+        )
+    end)
+    s = s:gsub("&amp;", "&")
+    return s
+end
+
+local taxCache = nil
+
+local function taxonomy()
+    if taxCache then return taxCache end
+    local html = FETCH.page(baseUrl .. "/", { timeout = PAGE_TIMEOUT })
+    if not html then
+        log_error("Hackstore2: no se pudo cargar la portada para filtros")
+        return { genres = {}, years = {} }
+    end
+    local genres, years = {}, {}
+    for id, raw in html:gmatch('"(%d+)":%s*{"name":"([^"]*)","slug":"[^"]*","tax":"genres"') do
+        genres[#genres + 1] = { value = id, label = decodeName(raw) }
+    end
+    for id, raw in html:gmatch('"(%d+)":%s*{"name":"([^"]*)","slug":"[^"]*","tax":"years"') do
+        years[#years + 1] = { value = id, label = decodeName(raw), n = tonumber(raw) or 0 }
+    end
+    table.sort(years, function(a, b)
+        if a.n ~= b.n then return a.n > b.n end
+        return tonumber(a.value) < tonumber(b.value)
+    end)
+    for _, y in ipairs(years) do y.n = nil end
+    taxCache = { genres = genres, years = years }
+    return taxCache
+end
+
+local function asList(v)
+    local out = {}
+    if type(v) == "table" then
+        for _, x in ipairs(v) do
+            if x ~= nil and tostring(x) ~= "" then out[#out + 1] = tostring(x) end
+        end
+    elseif type(v) == "string" and v ~= "" then
+        for x in v:gmatch("[^,]+") do out[#out + 1] = x end
+    end
+    return out
+end
+
+local function numericIds(list)
+    local out = {}
+    for _, v in ipairs(list) do
+        if v:match("^%d+$") then out[#out + 1] = v end
+    end
+    return out
+end
+
 function getFilterList()
     ensureLibs()
-    return {
+    local filters = {
         { type = "select", key = "type", label = "Tipo", defaultValue = "movies",
           options = {
               { value = "movies",  label = "Películas" },
               { value = "tvshows", label = "Series" },
               { value = "animes",  label = "Animes" },
           } },
+        { type = "select", key = "order", label = "Orden", defaultValue = "latest",
+          options = {
+              { value = "latest",   label = "Nuevo" },
+              { value = "modified", label = "Actualizado" },
+          } },
     }
+    local tax = taxonomy()
+    if #tax.genres > 0 then
+        filters[#filters + 1] = { type = "checkbox", key = "genre", label = "Géneros", options = tax.genres }
+    end
+    if #tax.years > 0 then
+        filters[#filters + 1] = { type = "checkbox", key = "year", label = "Años", options = tax.years }
+    end
+    return filters
 end
 
 function getCatalogFiltered(index, filters)
@@ -171,7 +261,13 @@ function getCatalogFiltered(index, filters)
     if type(q) == "string" and q ~= "" then
         items, hasNext = searchPage(apiType, q, CAT.nextIndex(index))
     else
-        items, hasNext = listingPage(apiType, CAT.nextIndex(index))
+        local order = filters["order"]
+        if order ~= "latest" and order ~= "modified" then order = nil end
+        items, hasNext = listingPage(apiType, CAT.nextIndex(index), {
+            genres = numericIds(asList(filters["genre_included"])),
+            years  = numericIds(asList(filters["year_included"])),
+            order  = order,
+        })
     end
     return { items = items, hasNext = hasNext }
 end
