@@ -102,7 +102,7 @@ sources:
     requires: ["urls", "fetch", "catalog", "meta", "content"]
   - id: "wcshuba"
     name: "Wucuo Shuba"
-    version: "1.0.0"
+    version: "1.0.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/zh/wcshuba.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/wcshuba.png"
     language: "zh"
