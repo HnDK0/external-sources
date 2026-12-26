@@ -36,7 +36,7 @@
 
 id       = "fucknovelpia"
 name     = "FuckNovelpia"
-version  = "1.0.1"
+version  = "1.0.2"
 baseUrl  = "https://fucknovelpia.com"
 language = "en"
 icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/fucknovelpia.png"
@@ -97,6 +97,19 @@ local function digits(v)
     return (string.gsub(tostring(v), "%D", ""))
 end
 
+-- Origin country comes from the flag pill (KR / CN / JP); the same code gives
+-- the origin language for the EPUB tag.
+local COUNTRY = {
+    KR = { flag = "🇰🇷", name = "Korea",  lang = "Korean"  },
+    CN = { flag = "🇨🇳", name = "China",  lang = "Chinese" },
+    JP = { flag = "🇯🇵", name = "Japan",  lang = "Japanese" },
+}
+
+local function countryFlag(text)
+    local country = COUNTRY[string_clean(text or ""):upper()]
+    return country and country.flag or ""
+end
+
 -- ── Catalog / search / filtered search ───────────────────────────────────────
 
 -- "Page 1000 of 1,345" -> requested_page_matches, total_pages.
@@ -108,6 +121,30 @@ local function pageInfo(body)
     return tonumber((x:gsub(",", ""))), tonumber((y:gsub(",", "")))
 end
 
+-- "142 ch · IMG · smut" -> chapters 142, hasImages true. Either part is optional.
+local function subFacts(el)
+    local chapters, hasImages = nil, false
+    if not el then return chapters, hasImages end
+    local s = string_clean(el.text or "")
+    local pos = 1
+    while true do
+        local i = string.find(s, "·", pos, true)
+        local token = string_trim(i and s:sub(pos, i - 1) or s:sub(pos))
+        if token == "IMG" then
+            hasImages = true
+        else
+            local num = token:match("^([%d,]+)%s*ch$")
+            if num then
+                local n = tonumber((num:gsub(",", "")))
+                if n then chapters = n end
+            end
+        end
+        if not i then break end
+        pos = i + #"·"
+    end
+    return chapters, hasImages
+end
+
 local function fetchItems(url, page)
     local body = fetchPage(url)
     if not body then return { items = {}, hasNext = false } end
@@ -117,11 +154,44 @@ local function fetchItems(url, page)
         local a = html_select_first(card.html, "a[href]")
         local titleEl = html_select_first(card.html, "h3.book__title")
         if a and titleEl then
-            items[#items + 1] = {
+            local item = {
                 title = string_clean(titleEl.text),
                 url   = absUrl(a.href),
                 cover = absUrl(html_attr(card.html, "img", "src")),
             }
+
+            -- One badge slot: rank "#N", a status ("END", "HIATUS"), or the
+            -- low-quality warning.
+            local badge = html_select_first(card.html, ".book__badge")
+            local rankStatus, lowQuality = "", false
+            if badge then
+                local cls = badge:attr("class") or ""
+                local title = badge:attr("title") or ""
+                if string.find(cls, "book__badge--warn", 1, true)
+                    or string.find(string.lower(title), "low-quality", 1, true) then
+                    lowQuality = true
+                else
+                    rankStatus = string_clean(badge.text or "")
+                end
+            end
+
+            local flagEl = html_select_first(card.html, ".book__flag span")
+            local flag = countryFlag(flagEl and flagEl.text or "")
+
+            local top = {}
+            if rankStatus ~= "" then top[#top + 1] = rankStatus end
+            if flag ~= "" then top[#top + 1] = flag end
+            if #top > 0 then item.topRightBadge = table.concat(top, " · ") end
+
+            local chapters, hasImages = subFacts(html_select_first(card.html, "p.book__sub"))
+            local left = {}
+            if chapters then left[#left + 1] = tostring(chapters) .. " ch" end
+            if hasImages then left[#left + 1] = "🖼" end
+            if #left > 0 then item.bottomLeftBadge = table.concat(left, " · ") end
+
+            if lowQuality then item.bottomRightBadge = "⚠ Low quality" end
+
+            items[#items + 1] = item
         end
     end
 
@@ -162,11 +232,16 @@ local function parseUpdateRows(body)
             local t = html_select_first(row.html, ".rt-title")
             local title = t and string_clean(t.text) or ""
             if title ~= "" then
-                items[#items + 1] = {
+                local item = {
                     title = title,
                     url   = absUrl(href),
                     cover = absUrl(html_attr(row.html, "img", "src")),
                 }
+                -- row.html is an HTML fragment, so the td.rt-origin wrapper is gone.
+                local flagEl = html_select_first(row.html, ".flag-pill span")
+                local flag = countryFlag(flagEl and flagEl.text or "")
+                if flag ~= "" then item.topRightBadge = flag end
+                items[#items + 1] = item
             end
         end
     end
@@ -422,12 +497,24 @@ function getBookStatus(bookUrl)
 end
 
 function getBookRating(bookUrl)
-    local j = bookPage(bookUrl)
+    local j, body = bookPage(bookUrl)
     local rating = type(j) == "table" and j.aggregateRating
     local value = type(rating) == "table" and rating.ratingValue
-    if type(value) ~= "string" and type(value) ~= "number" then return nil end
-    -- The site rates out of 5; the engine rescales only when the scale is given.
-    return tostring(value) .. "/5"
+    if type(value) == "string" or type(value) == "number" then
+        -- The site rates out of 5; the engine rescales only when the scale is given.
+        return tostring(value) .. "/5"
+    end
+    -- Some books omit aggregateRating from JSON-LD while the page still shows
+    -- the score: <li>★ <strong>4.8</strong> <span class="muted">(4)</span></li>.
+    if not body then return nil end
+    for _, li in ipairs(html_select(body, ".novel-meta-line li")) do
+        if string.find(li.text or "", "★", 1, true) then
+            local strong = html_select_first(li.html, "strong")
+            local n = strong and tonumber(string_clean(strong.text or ""))
+            if n then return tostring(n) .. "/5" end
+        end
+    end
+    return nil
 end
 
 function getBookLastUpdate(bookUrl)
@@ -436,14 +523,6 @@ function getBookLastUpdate(bookUrl)
     if not dt or dt == "" then return nil end
     return LIB("meta").normalizeDate(dt)
 end
-
--- Origin country comes from the flag pill (KR / CN / JP); the same code gives
--- the origin language for the EPUB tag.
-local COUNTRY = {
-    KR = { flag = "🇰🇷", name = "Korea",  lang = "Korean"  },
-    CN = { flag = "🇨🇳", name = "China",  lang = "Chinese" },
-    JP = { flag = "🇯🇵", name = "Japan",  lang = "Japanese" },
-}
 
 function getBookExtras(bookUrl)
     local j, body = bookPage(bookUrl)
