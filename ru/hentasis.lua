@@ -33,7 +33,7 @@ name         = "Hentasis"
 version      = "1.0.0"
 baseUrl      = "https://hentasis1.top"
 language     = "ru"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/hentasis.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/hentasis.png"
 
 -- ── GUARD: старые сборки без require_lib ──────────────────────────────
 -- Top-level не должен падать (иначе плагин молча исчезает из списка

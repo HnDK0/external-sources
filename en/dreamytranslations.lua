@@ -39,7 +39,7 @@ name         = "Dreamy Translations"
 version      = "1.0.0"
 baseUrl      = "https://dreamy-translations.com"
 language     = "en"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/dreamytranslations.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/dreamytranslations.png"
 
 -- The text typed in the search box can travel together with the filters:
 -- getCatalogFiltered receives it under the reserved "_query" key.

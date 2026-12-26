@@ -21,7 +21,7 @@ name = "Novelzhen"
 version = "1.0.0"
 baseUrl = "https://novelzhen.com/"
 language = "en"
-icon = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelzhen.png"
+icon = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/novelzhen.png"
 search_filters = true
 referer = "https://novelzhen.com/"
 

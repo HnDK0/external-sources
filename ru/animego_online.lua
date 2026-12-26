@@ -22,7 +22,7 @@ name         = "AnimeGO (online)"
 version      = "1.0.0"
 baseUrl      = "https://animego.online"
 language     = "ru"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/animego_online.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/animego_online.png"
 
 -- ── GUARD: старые сборки приложения без require_lib ──
 -- Top-level обязан загрузиться без новых API (иначе плагин молча исчезает из

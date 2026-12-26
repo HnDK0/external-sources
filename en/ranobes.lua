@@ -17,7 +17,7 @@ name     = "Ranobes"
 version  = "1.1.3"
 baseUrl  = "https://ranobes.net"
 language = "en"
-icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/ranobes.png"
+icon     = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/ranobes.png"
 
 -- `whitelist = true` disables ALL engine detection (verdict=none): the captcha 503 was returned as
 -- content and the reader never offered to solve it. Trigger markers make the engine recognise the
