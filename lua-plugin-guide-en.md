@@ -177,7 +177,7 @@ end
 
 Return table:
 
-- `items` — an array of `{ title, url, cover, rating? }`, where `cover` and `rating` are optional
+- `items` — an array of `{ title, url, cover, rating?, topRightBadge?, bottomRightBadge?, bottomLeftBadge? }`, where `cover`, `rating`, `topRightBadge`, `bottomRightBadge` and `bottomLeftBadge` are optional
 - `hasNext` — `true` if there is a next page
 
 `rating` is a string (e.g. `"4.6"`) taken from the list card, **without** a separate
@@ -187,12 +187,31 @@ omit the key. Numbers are accepted too and converted to strings.
 Rating formats (parsed by the app at display time):
 
 - `"4.3"` — a bare number = rating on a 0-5 scale (default type, backward compatible)
-- `"Rating: 4.3"` — a rating explicitly marked with the word `Rating`
-- `"Rating: 8.7/10"` — a rating on another scale: the `/N` suffix tells the app to rescale it to 0-5 (shown as `4.4/5`)
-- `"Rank: 3"` — a rank: the word `Rank` is required, shown as is
+- `"4,6"` — the same with a comma decimal separator
+- `"Rating: 4.3"` — a rating explicitly marked with the word `Rating` (the prefix is optional)
+- `"Rating: 8.7/10"` — a rating on another scale: the `/N` suffix tells the app to rescale it to 0-5 (shown as `★ 4.3`)
 
-The type is determined by the word: `rank` → rank, `rating` → rating, a bare number → rating.
-Garbage is not shown: a number outside 0-5 without an explicit scale, a number above its declared scale, or no number at all.
+Values outside 0-5 are clamped to 0-5 (e.g. `"7"` → `5`); a non-numeric value or
+no number at all counts as no rating. The word `Rank` is not accepted in `rating` —
+such a rating is ignored; pass rank as text in the `topRightBadge` field (e.g.
+`topRightBadge = "Rank: 3"`).
+
+Badges `topRightBadge`, `bottomRightBadge`, `bottomLeftBadge` are short labels on the
+card cover (styled like the rating badge). They accept a string (any text) or a
+number; empty strings, `nil`, tables and booleans are ignored. Positions:
+
+- `topRightBadge` — top right; when set, it overrides the displayed `rating` (`rating` still feeds sorting in the catalog)
+- `bottomRightBadge` — bottom right
+- `bottomLeftBadge` — bottom left
+
+The app normalizes whitespace and truncates the label to 40 UTF-16 code units (normal
+characters count as 1, emoji as 2). System badges take precedence: if a corner is
+occupied (selection — top right; update dot or source label — bottom left), the badge
+is hidden rather than moved. The "in library" bookmark in the top-left corner does not
+conflict with badges: the top-right badge/rating is width-limited and never covers it;
+when both bottom badges are shown, each is limited to half the cover width. On cards
+with the title on the cover, the bottom badges `bottomRightBadge`/`bottomLeftBadge`
+are hidden.
 
 ### getCatalogSearch(index, query)
 
@@ -205,6 +224,8 @@ function getCatalogSearch(index, query)
     -- ... similar to getCatalogList
 end
 ```
+
+The `items` elements have the same format as in `getCatalogList` (including `rating` and `topRightBadge`/`bottomRightBadge`/`bottomLeftBadge`).
 
 ### getBookTitle(bookUrl)
 
@@ -264,9 +285,6 @@ local n = string.match(string_clean(el.text), "%d+%.?%d*")
 
 -- 3. Rating on a 10-point scale — the app rescales it to 0-5 itself
 rating = "Rating: " .. n .. "/10"                              -- "Rating: 8.7/10"
-
--- 4. Rank (the word Rank is required)
-rating = "Rank: " .. n                                         -- "Rank: 3"
 ```
 
 A comma as the decimal separator is handled too (`4,6` = `4.6`).
@@ -1796,6 +1814,8 @@ function getCatalogFiltered(index, filters)
     return { items = items, hasNext = #items > 0 }
 end
 ```
+
+The `items` elements have the same format as in `getCatalogList` (including `rating` and `topRightBadge`/`bottomRightBadge`/`bottomLeftBadge`).
 
 ---
 
