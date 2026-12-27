@@ -1,14 +1,14 @@
 -- ── Метаданные ────────────────────────────────────────────────────────────────
 id           = "rawkuma"
 name         = "Rawkuma"
-version      = "1.0.0"
+version      = "1.0.1"
 baseUrl      = "https://rawkuma.net"
 language     = "ja"
 icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/rawkuma.png"
 content_type = "manga"
--- Обложки лежат на rawkuma.net/wp-content/uploads и отдаются только с
--- same-site Referer (иначе CF / hotlink-защита → 403). Картинки глав — на
--- cdn.rawkuma.com, Referer им не нужен.
+-- Обложки лежат на cdn.rawkuma.com/cover/... и отдаются с любым Referer;
+-- Referer на сайт оставлен на случай hotlink-защиты. Картинки глав — тоже
+-- на cdn.rawkuma.com, без проверки Referer.
 referer      = "https://rawkuma.net/"
 
 -- ── Хелперы ───────────────────────────────────────────────────────────────────
@@ -27,138 +27,150 @@ local function LIB(id)
     return _libs[id]
 end
 
--- string_trim обязателен: кнопка «первая глава» на странице книги имеет
--- href с ведущим пробелом (баг шаблона сайта), иначе URL не абсолютный.
 local function absUrl(href)
     return LIB("urls").absUrl(baseUrl, string_trim(href or ""))
 end
 
 local url_encode = function(s) return LIB("catalog").urlEncode(s) end
 
--- Серия — это только /manga/<slug>/. Ссылки на главы (/manga/<slug>/chapter-...)
--- и служебные ссылки отсекаются, иначе каталог засоряется.
-local function seriesUrl(href)
-    local u = absUrl(href)
-    local slug = string.match(u, "^https?://[^/]+/manga/([^/?#]+)/?$")
-    if not slug then return nil end
-    return baseUrl .. "/manga/" .. slug
-end
+-- Nuxt-переезд 2026-12: сайт отдаёт JSON API /api/v1/*; старые
+-- WP-эндпоинты (admin-ajax и HTML-страницы) больше не работают.
+local API = baseUrl .. "/api/v1"
 
--- Кэш страницы книги (движок зовёт detail-функции параллельно).
+-- Кэш деталей книги (движок зовёт detail-функции параллельно).
 -- getChapterListHash его НЕ использует — ему нужен свежий ответ.
 local function fetchPage(url)
     return LIB("fetch").page(url)
 end
 
--- ── JSON-LD (schema.org ComicSeries) ──────────────────────────────────────────
--- Основной источник метаданных книги: <script type="application/ld+json">
--- с "@type": ["Book","ComicSeries"]. Внутри name/description/image/author/
--- genre/creativeWorkStatus/aggregateRating/dateModified. Проверено 2026-11-28.
-local function ldSeries(body)
-    for block in string.gmatch(body, '<script type="application/ld%+json"[^>]*>(.-)</script>') do
-        local ok, d = pcall(json_parse, block)
-        if ok and type(d) == "table" then
-            local t = d["@type"]
-            local isComic = (t == "ComicSeries")
-                or (type(t) == "table" and (t[1] == "ComicSeries" or t[2] == "ComicSeries"))
-            if isComic then return d end
-        end
-    end
-    return nil
-end
-
--- ── Каталог: admin-ajax advanced_search ───────────────────────────────────────
--- Проверено 2026-11-28: POST /wp-admin/admin-ajax.php?action=advanced_search,
--- тело form-encoded "page=N" — nonce НЕ требуется; обязателен Referer /library/,
--- без него CF отдаёт 403. Страница за концом → "No results found" (0 карточек).
-local AJAX = "/wp-admin/admin-ajax.php?action=advanced_search"
-
-local function parseCards(body)
-    local items, index = {}, {}
-    for _, a in ipairs(html_select(body, "a[href*='/manga/']")) do
-        local url = seriesUrl(a.href)
-        if url then
-            local e = index[url]
-            if not e then
-                e = { title = "", url = url, cover = "" }
-                index[url] = e
-                table.insert(items, e)
-            end
-            -- Обложка и заголовок лежат в разных <a> с одним href → склеиваем по url.
-            local img = html_select_first(a.html, "img")
-            if img and e.cover == "" then
-                local src = img.src
-                if not src or src == "" then src = img:attr("data-src") end
-                if src and src ~= "" then e.cover = absUrl(src) end
-            end
-            local t = string_clean(a.text or "")
-            if t ~= "" then e.title = t end
-        end
-    end
-    local out = {}
-    for _, e in ipairs(items) do
-        local title = e.title
-        if title == "" then title = string.match(e.url, "/manga/([^/]+)") end
-        local item = { title = title, url = e.url }
-        if e.cover ~= "" then item.cover = e.cover end
-        table.insert(out, item)
-    end
-    return out
-end
-
-local function listing(body)
-    -- Referer не задаём: движок подставляет свой, а эндпоинт отдаёт 200 и без него.
-    local r = http_post(baseUrl .. AJAX, body)
+local function apiJson(url)
+    local r = http_get(url)
     if not r.success then
-        log_error("rawkuma: listing request failed code=" .. tostring(r.code))
-        return { items = {}, hasNext = false }
+        log_error("rawkuma: GET " .. url .. " failed code=" .. tostring(r.code))
+        return nil
     end
-    local items = parseCards(r.body)
-    return { items = items, hasNext = #items > 0 }
+    local ok, body = pcall(json_parse, r.body)
+    if not ok or type(body) ~= "table" then
+        log_error("rawkuma: bad json for " .. url .. ": " .. string.sub(tostring(r.body), 1, 200))
+        return nil
+    end
+    if body.error then
+        log_error("rawkuma: api error for " .. url .. ": " .. tostring(body.message))
+        return nil
+    end
+    return body
+end
+
+-- Ссылка на книгу — /series/<slug>; старые сохранённые книги могли быть
+-- /manga/<slug> — принимаем оба варианта.
+-- Возвращает слаг как в URL (для сборки ссылок) и его percent-форму для API.
+local function parseBookUrl(bookUrl)
+    local s = tostring(bookUrl or "")
+    local slug = string.match(s, "/series/([^/?#]+)") or string.match(s, "/manga/([^/?#]+)")
+    if not slug or slug == "" then return nil end
+    local apiSlug = slug
+    if not string.find(apiSlug, "%%") then apiSlug = url_encode(apiSlug) end
+    return slug, apiSlug
+end
+
+-- LuaJ tostring(1.0) может дать "1.0" → номер главы/ссылка вида chapter/1.0.
+local function formatNumber(n)
+    local s = tostring(n)
+    s = s:gsub("%.0+$", "")
+    if s == "" then s = "0" end
+    return s
+end
+
+-- ── Каталог ───────────────────────────────────────────────────────────────────
+-- GET /api/v1/series?page=N&limit=20&sort=...&order=...
+-- Ответ: { data: [...], pagination: { total, totalPages, currentPage, limit, ... } }.
+-- page 1-based, у движка index 0-based → nextIndex(index).
+
+local function listing(query)
+    local body = apiJson(API .. "/series?" .. query)
+    if not body then return { items = {}, hasNext = false } end
+    local list = type(body.data) == "table" and body.data or {}
+    local items = {}
+    for _, s in ipairs(list) do
+        if type(s) == "table" and type(s.slug) == "string" and s.slug ~= "" then
+            local item = {
+                title = string_clean(tostring(s.title or s.slug)),
+                url = baseUrl .. "/series/" .. s.slug,
+            }
+            if type(s.coverUrl) == "string" and s.coverUrl ~= "" then
+                item.cover = absUrl(s.coverUrl)
+            end
+            local rating = s.rating
+            if rating ~= nil and tonumber(tostring(rating)) ~= nil then
+                item.rating = "Rating: " .. tostring(rating) .. "/10"
+            end
+            table.insert(items, item)
+        end
+    end
+    local hasNext = #items > 0
+    local pagination = body.pagination
+    if type(pagination) == "table" then
+        local cur, total = tonumber(pagination.currentPage), tonumber(pagination.totalPages)
+        if cur and total then hasNext = #items > 0 and cur < total end
+    end
+    return { items = items, hasNext = hasNext }
+end
+
+local function baseQuery(index)
+    return "page=" .. tostring(LIB("catalog").nextIndex(index))
+        .. "&limit=20&sort=updated&order=desc"
 end
 
 function getCatalogList(index)
-    return listing("page=" .. tostring(LIB("catalog").nextIndex(index)))
+    return listing(baseQuery(index))
 end
 
 function getCatalogSearch(index, query)
     local q = string_clean(query or "")
     if q == "" then return { items = {}, hasNext = false } end
-    return listing("page=" .. tostring(LIB("catalog").nextIndex(index))
-        .. "&query=" .. url_encode(q))
+    return listing(baseQuery(index) .. "&q=" .. url_encode(q))
 end
 
 -- ── Фильтры ───────────────────────────────────────────────────────────────────
--- Таксономия из var searchTerms на /library/ (2026-11-28). Сайт принимает
--- genre/genre_exclude/type/status как JSON-массивы, orderby — строкой.
+-- Таксономия из GET /api/v1/genres (2026-12-27). API принимает ОДНО значение
+-- genre/type/status; type=novel и status=cancelled/on-hiatus/unknown → ошибка.
+-- orderby маппится на sort+order (значения из сайтового JS).
 local GENRES = {
     { "action", "Action" }, { "adaptions", "Adaptions" }, { "adult", "Adult" },
     { "adventure", "Adventure" }, { "animals", "Animals" }, { "comedy", "Comedy" },
-    { "crime", "Crime" }, { "drama", "Drama" }, { "ecchi", "Ecchi" },
-    { "fantasy", "Fantasy" }, { "game", "Game" }, { "gender-bender", "Gender Bender" },
-    { "girls-love", "Girls' Love" }, { "harem", "Harem" }, { "hentai", "Hentai" },
-    { "historical", "Historical" }, { "horror", "Horror" }, { "isekai", "isekai" },
-    { "josei", "Josei" }, { "lolicon", "Lolicon" }, { "magic", "magic" },
-    { "martial-arts", "Martial Arts" }, { "mature", "Mature" }, { "mecha", "Mecha" },
-    { "mystery", "Mystery" }, { "oneshot", "Oneshot" }, { "philosophical", "Philosophical" },
-    { "police", "Police" }, { "psychological", "Psychological" }, { "romance", "Romance" },
-    { "school-life", "School Life" }, { "sci-fi", "Sci-fi" }, { "seinen", "Seinen" },
-    { "shotacon", "Shotacon" }, { "shoujo", "Shoujo" }, { "shoujo-ai", "Shoujo Ai" },
-    { "shounen", "Shounen" }, { "shounen-ai", "Shounen Ai" }, { "slice-of-life", "Slice of Life" },
+    { "crime", "Crime" }, { "demons", "Demons" }, { "drama", "Drama" },
+    { "ecchi", "Ecchi" }, { "fantasy", "Fantasy" }, { "game", "Game" },
+    { "gender-bender", "Gender Bender" }, { "girls-love", "Girls' Love" },
+    { "harem", "Harem" }, { "hentai", "Hentai" }, { "historical", "Historical" },
+    { "horror", "Horror" }, { "isekai", "isekai" }, { "josei", "Josei" },
+    { "lolicon", "Lolicon" }, { "magic", "magic" }, { "martial-arts", "Martial Arts" },
+    { "mature", "Mature" }, { "mecha", "Mecha" }, { "mystery", "Mystery" },
+    { "oneshot", "Oneshot" }, { "philosophical", "Philosophical" },
+    { "police", "Police" }, { "psychological", "Psychological" },
+    { "romance", "Romance" }, { "school-life", "School Life" }, { "sci-fi", "Sci-fi" },
+    { "seinen", "Seinen" }, { "shotacon", "Shotacon" }, { "shoujo", "Shoujo" },
+    { "shoujo-ai", "Shoujo Ai" }, { "shounen", "Shounen" },
+    { "shounen-ai", "Shounen Ai" }, { "slice-of-life", "Slice of Life" },
     { "smut", "Smut" }, { "sports", "Sports" }, { "supernatural", "Supernatural" },
-    { "thriller", "Thriller" }, { "thriller-2", "Thriller" }, { "tragedy", "Tragedy" },
-    { "yaoi", "Yaoi" }, { "yuri", "Yuri" },
+    { "thriller", "Thriller" }, { "tragedy", "Tragedy" }, { "yaoi", "Yaoi" },
+    { "yuri", "Yuri" },
 }
 local TYPES = {
-    { "manga", "Manga" }, { "manhua", "Manhua" }, { "manhwa", "Manhwa" }, { "novel", "Novel" },
+    { "manga", "Manga" }, { "manhua", "Manhua" }, { "manhwa", "Manhwa" },
 }
 local STATUSES = {
-    { "cancelled", "Cancelled" }, { "completed", "Completed" }, { "on-hiatus", "On Hiatus" },
-    { "ongoing", "Ongoing" }, { "unknown", "Unknown" },
+    { "ongoing", "Ongoing" }, { "completed", "Completed" }, { "hiatus", "Hiatus" },
 }
 local ORDERBY = {
-    { "popular", "Popular" }, { "rating", "Rating" }, { "updated", "Updated" },
-    { "bookmarked", "Bookmarked" }, { "title", "Title" },
+    { "newest", "Newest" }, { "added", "Recently Added" }, { "oldest", "Oldest" },
+    { "popular", "Popular" }, { "title", "Title" },
+}
+local ORDER_PARAMS = {
+    newest = { "updated", "desc" },
+    added = { "created", "desc" },
+    oldest = { "created", "asc" },
+    popular = { "views", "desc" },
+    title = { "title", "asc" },
 }
 
 local function toOptions(list)
@@ -176,265 +188,230 @@ function getFilterList()
         { type = "checkbox", key = "type", label = "Type", options = toOptions(TYPES) },
         { type = "checkbox", key = "status", label = "Status", options = toOptions(STATUSES) },
         { type = "select", key = "orderby", label = "Order By",
-          defaultValue = "popular", options = toOptions(ORDERBY) },
+          defaultValue = "newest", options = toOptions(ORDERBY) },
     }
 end
 
--- JSON-массив строк для form-полей genre/type/status (сайт ждёт ["a","b"]).
-local function jsonArray(t)
-    if type(t) ~= "table" or #t == 0 then return nil end
-    local parts = {}
-    for _, v in ipairs(t) do
-        local s = tostring(v):gsub("\\", "\\\\"):gsub('"', '\\"')
-        table.insert(parts, '"' .. s .. '"')
+-- API принимает одно значение, поэтому из списка берём первое.
+local function firstValue(val)
+    if type(val) == "table" then
+        for _, v in ipairs(val) do
+            local s = tostring(v)
+            if s ~= "" then return s end
+        end
+        return nil
     end
-    return "[" .. table.concat(parts, ",") .. "]"
+    if type(val) == "string" and val ~= "" then return val end
+    return nil
 end
 
 function getCatalogFiltered(index, filters)
     filters = filters or {}
-    local parts = { "page=" .. tostring(LIB("catalog").nextIndex(index)) }
-    local function addArr(key, val)
-        local j = jsonArray(val)
-        if j then table.insert(parts, key .. "=" .. url_encode(j)) end
+    local parts = { "page=" .. tostring(LIB("catalog").nextIndex(index)), "limit=20" }
+    local function add(key, value)
+        if value ~= nil and value ~= "" then
+            table.insert(parts, key .. "=" .. url_encode(tostring(value)))
+        end
     end
-    addArr("genre", filters["genre_included"])
-    addArr("genre_exclude", filters["genre_excluded"])
-    addArr("type", filters["type_included"])
-    addArr("status", filters["status_included"])
-    local orderby = filters["orderby"]
-    if type(orderby) == "string" and orderby ~= "" then
-        table.insert(parts, "orderby=" .. url_encode(orderby))
+    add("genre", firstValue(filters["genre_included"]))
+    add("type", firstValue(filters["type_included"]))
+    add("status", firstValue(filters["status_included"]))
+    local sort, order = "updated", "desc"
+    local orderby = firstValue(filters["orderby"])
+    if orderby and ORDER_PARAMS[orderby] then
+        sort, order = ORDER_PARAMS[orderby][1], ORDER_PARAMS[orderby][2]
     end
+    add("sort", sort)
+    add("order", order)
     -- search_filters=true: приложение присылает поисковую строку как {"query"}.
-    local q = filters["_query"]
-    if type(q) == "table" then q = q[1] end
-    if type(q) == "string" and q ~= "" then
-        table.insert(parts, "query=" .. url_encode(q))
-    end
+    add("q", firstValue(filters["_query"]))
     return listing(table.concat(parts, "&"))
 end
 
 -- ── Детали книги ──────────────────────────────────────────────────────────────
+-- GET /api/v1/series/<slug> → { data: { title, synopsis, status, type, rating,
+-- coverUrl, updatedAt, authors:[{name}], artists:[{name}], genres:[{name}] } }.
+
+local function seriesData(bookUrl)
+    local _, slug = parseBookUrl(bookUrl)
+    if not slug then return nil end
+    local body = fetchPage(API .. "/series/" .. slug)
+    if not body then return nil end
+    local ok, decoded = pcall(json_parse, body)
+    if not ok or type(decoded) ~= "table" or type(decoded.data) ~= "table" then
+        log_error("rawkuma: unexpected series response for " .. tostring(bookUrl))
+        return nil
+    end
+    return decoded.data
+end
 
 function getBookTitle(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then return nil end
-    local h1 = html_select_first(body, "h1[itemprop='name']") or html_select_first(body, "h1")
-    if h1 then
-        local t = string_clean(h1.text)
-        if t ~= "" then return t end
-    end
-    local d = ldSeries(body)
-    if d and type(d.name) == "string" then return string_clean(d.name) end
-    return nil
+    local d = seriesData(bookUrl)
+    if not d or type(d.title) ~= "string" then return nil end
+    local t = string_clean(d.title)
+    return t ~= "" and t or nil
 end
 
 function getBookCoverImageUrl(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then return nil end
-    local d = ldSeries(body)
-    if d and type(d.image) == "table" and type(d.image.url) == "string" then
-        return absUrl(d.image.url)
-    end
-    local img = html_select_first(body, "[itemprop='image'] img")
-    if img then
-        local src = img.src
-        if src and src ~= "" then return absUrl(src) end
-    end
-    return nil
+    local d = seriesData(bookUrl)
+    if not d or type(d.coverUrl) ~= "string" or d.coverUrl == "" then return nil end
+    return absUrl(d.coverUrl)
 end
 
 function getBookDescription(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then return nil end
-    local d = ldSeries(body)
-    local desc
-    if d and type(d.description) == "string" then desc = string_clean(d.description) end
-    if not desc or desc == "" then
-        local el = html_select_first(body, "[itemprop='description']")
-        if el then desc = string_trim(el.text) end
-    end
-    if not desc or desc == "" then return nil end
-    -- Сайт обрезает описание многоточием-сущностью — убираем хвост.
-    desc = regex_replace(desc, "\\s*\\[&hellip;\\]\\s*$", "")
-    desc = regex_replace(desc, "\\s*\\[…\\]\\s*$", "")
+    local d = seriesData(bookUrl)
+    if not d or type(d.synopsis) ~= "string" then return nil end
+    local desc = string_trim(html_text(d.synopsis))
     return desc ~= "" and desc or nil
 end
 
-function getBookAuthor(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then return nil end
-    local d = ldSeries(body)
-    if d and type(d.author) == "table" and type(d.author.name) == "string" then
-        local a = string_clean(d.author.name)
-        if a ~= "" then return a end
+local function joinNames(list)
+    if type(list) ~= "table" then return nil end
+    local names = {}
+    for _, a in ipairs(list) do
+        local n = type(a) == "table" and tostring(a.name or "") or tostring(a)
+        n = string_clean(n)
+        if n ~= "" then table.insert(names, n) end
     end
-    return nil
+    if #names == 0 then return nil end
+    return table.concat(names, ", ")
+end
+
+function getBookAuthor(bookUrl)
+    local d = seriesData(bookUrl)
+    if not d then return nil end
+    return joinNames(d.authors)
 end
 
 function getBookGenres(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then return {} end
+    local d = seriesData(bookUrl)
+    if not d or type(d.genres) ~= "table" then return {} end
     local out, seen = {}, {}
-    local function add(g)
-        local t = string_clean(tostring(g))
-        if t ~= "" and not seen[t] then seen[t] = true; table.insert(out, t) end
-    end
-    local d = ldSeries(body)
-    if d and type(d.genre) == "table" then
-        for _, g in ipairs(d.genre) do add(g) end
-    end
-    if #out == 0 then
-        for _, a in ipairs(html_select(body, "a[itemprop='genre']")) do add(a.text) end
+    for _, g in ipairs(d.genres) do
+        local n = type(g) == "table" and tostring(g.name or "") or tostring(g)
+        n = string_clean(n)
+        if n ~= "" and not seen[n] then seen[n] = true; table.insert(out, n) end
     end
     return out
 end
 
 function getBookStatus(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then return nil end
-    local d = ldSeries(body)
-    if d and type(d.creativeWorkStatus) == "string" and d.creativeWorkStatus ~= "" then
-        return d.creativeWorkStatus
-    end
-    return nil
+    local d = seriesData(bookUrl)
+    if not d or type(d.status) ~= "string" or d.status == "" then return nil end
+    return string_clean(d.status)
 end
 
--- aggregateRating: ratingValue + bestRating (обычно 6.41 / 10) → "Rating: 6.41/10".
--- Приложение пересчитывает к шкале 0-5 по суффиксу "/N".
+-- rating приходит строкой по шкале 10 ("7.36") → "Rating: 7.36/10";
+-- приложение само пересчитает к 0-5 по суффиксу "/N".
 function getBookRating(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then return nil end
-    local d = ldSeries(body)
-    if d and type(d.aggregateRating) == "table" then
-        local v = d.aggregateRating.ratingValue
-        if v ~= nil then
-            local best = tonumber(d.aggregateRating.bestRating) or 10
-            return "Rating: " .. tostring(v) .. "/" .. tostring(best)
-        end
-    end
-    return nil
+    local d = seriesData(bookUrl)
+    if not d or d.rating == nil then return nil end
+    local s = string_clean(tostring(d.rating))
+    if tonumber(s) == nil then return nil end
+    return "Rating: " .. s .. "/10"
 end
 
--- dateModified — ISO 8601 → "YYYY-MM-DD".
+-- updatedAt — ISO 8601 ("2026-12-27T05:49:27.492Z") → "YYYY-MM-DD".
 function getBookLastUpdate(bookUrl)
-    local body = fetchPage(bookUrl)
-    if not body then return nil end
-    local d = ldSeries(body)
-    if d and type(d.dateModified) == "string" then
-        local m = string.match(d.dateModified, "^(%d%d%d%d%-%d%d%-%d%d)")
-        if m then return m end
-    end
-    return nil
+    local d = seriesData(bookUrl)
+    if not d or type(d.updatedAt) ~= "string" then return nil end
+    return string.match(d.updatedAt, "^(%d%d%d%d%-%d%d%-%d%d)")
 end
 
 -- ── Список глав ───────────────────────────────────────────────────────────────
--- Полный список лежит в HTML страницы книги. Порядок в DOM — новые сверху,
--- движку нужны старые → новые: сортируем по номеру главы из URL
--- (chapter-<major>.<minor>.<id> / data-chapter-number="<major>.<minor>").
-local function chapterKey(url)
-    local seg = string.match(url, "/chapter%-([%d%.]+)/")
-    if not seg then return nil end
-    local num = string.match(seg, "^(.-)%.%d+$") or seg
-    local major, minor = string.match(num, "^(%d+)%.(%d+)$")
-    if major then return tonumber(major), tonumber(minor), num end
-    local n = tonumber(num)
-    if n then return n, 0, num end
-    return nil
-end
+-- GET /api/v1/series/<slug>/chapters?view=index → data:[{id, number, title,
+-- publishedAt, ...}], новые сверху. Движку нужны старые → новые: сортируем
+-- по числовому number. URL главы: /series/<slug>/chapter/<number>.
 
 function getChapterList(bookUrl)
-    local body = fetchPage(bookUrl)
+    local slug, apiSlug = parseBookUrl(bookUrl)
+    if not slug then return {} end
+    local body = fetchPage(API .. "/series/" .. apiSlug .. "/chapters?view=index")
     if not body then return {} end
-    local items, seen = {}, {}
-    for _, a in ipairs(html_select(body, "a[href*='/chapter-']")) do
-        local href = absUrl(a.href)
-        if href ~= "" and not seen[href] then
-            local major, minor, num = chapterKey(href)
-            if num then
-                seen[href] = true
-                -- Заголовок — <span> внутри ссылки; a.text склеивает ещё и
-                -- относительную дату ("Chapter 1.2 1 year ago"), поэтому берём span.
-                local titleEl = html_select_first(a.html, "span")
-                local title = string_clean(titleEl and titleEl.text or "")
-                if title == "" then title = "Chapter " .. num end
-                table.insert(items, {
-                    title = title, url = href,
-                    _maj = major or 0, _min = minor or 0,
-                })
-            end
+    local ok, decoded = pcall(json_parse, body)
+    if not ok or type(decoded) ~= "table" or type(decoded.data) ~= "table" then
+        log_error("rawkuma: unexpected chapters response for " .. tostring(bookUrl))
+        return {}
+    end
+    local items = {}
+    for _, ch in ipairs(decoded.data) do
+        local num = type(ch) == "table" and tonumber(ch.number) or nil
+        if num then
+            local numStr = formatNumber(num)
+            table.insert(items, {
+                title = "Chapter " .. numStr,
+                url = baseUrl .. "/series/" .. slug .. "/chapter/" .. numStr,
+                _num = num,
+            })
         end
     end
-    table.sort(items, function(x, y)
-        if x._maj ~= y._maj then return x._maj < y._maj end
-        return x._min < y._min
-    end)
-    for _, it in ipairs(items) do it._maj = nil; it._min = nil end
+    table.sort(items, function(a, b) return a._num < b._num end)
+    for _, it in ipairs(items) do it._num = nil end
     return items
 end
 
--- Прямой http_get (не fetchPage): нужен свежий ответ для детекта обновлений.
+-- Прямой http_get (не кэш): нужен свежий ответ для детекта обновлений.
 function getChapterListHash(bookUrl)
-    local r = http_get(bookUrl)
+    local _, slug = parseBookUrl(bookUrl)
+    if not slug then return nil end
+    local r = http_get(API .. "/series/" .. slug)
     if not r.success then return nil end
-    local d = ldSeries(r.body)
-    local mod = (d and d.dateModified) or ""
-    local count = #html_select(r.body, "a[href*='/chapter-']")
-    if mod == "" and count == 0 then return nil end
-    return mod .. "|" .. tostring(count)
+    local ok, decoded = pcall(json_parse, r.body)
+    if not ok or type(decoded) ~= "table" or type(decoded.data) ~= "table" then return nil end
+    local updated = decoded.data.updatedAt
+    if type(updated) ~= "string" or updated == "" then return nil end
+    return updated
 end
 
 -- ── Страницы главы ────────────────────────────────────────────────────────────
--- Картинки — <img src="https://cdn.rawkuma.com/w/<slug>/<ch>/<n>.jpg">, порядок DOM.
--- Ленивой подгрузки нет (data-src отсутствует), счётчик = числу страниц.
+-- GET /api/v1/series/<slug>/chapters/<number> →
+-- { data: { images:[{ imageIndex, url }] } }. URL картинок уже абсолютные
+-- (cdn.rawkuma.com), отдаём как есть, порядок — по imageIndex.
 
 function getPageList(html, url)
-    local body = html
-    if not body or body == "" then
-        local r = http_get(url)
-        if not r.success then return {} end
-        body = r.body
+    local _, slug = parseBookUrl(url)
+    local number = string.match(tostring(url or ""), "/chapter/([^/?#]+)")
+    if not slug or not number then
+        log_error("rawkuma: unexpected chapter URL " .. tostring(url))
+        return {}
     end
-    local pages, seen = {}, {}
-    local function add(img)
-        local src = img.src
-        if not src or src == "" then src = img:attr("data-src") end
-        if src and src ~= "" then
-            local u = absUrl(src)
-            if u ~= "" and not seen[u] then
-                seen[u] = true
-                table.insert(pages, u)
-            end
+    local body = fetchPage(API .. "/series/" .. slug .. "/chapters/" .. number)
+    if not body then return {} end
+    local ok, decoded = pcall(json_parse, body)
+    local data = ok and type(decoded) == "table" and decoded.data or nil
+    if type(data) ~= "table" or type(data.images) ~= "table" then
+        log_error("rawkuma: unexpected chapter response for " .. tostring(url))
+        return {}
+    end
+    local images = {}
+    for i, img in ipairs(data.images) do
+        if type(img) == "table" and type(img.url) == "string" and img.url ~= "" then
+            table.insert(images, {
+                index = tonumber(img.imageIndex) or i,
+                url = absUrl(img.url),
+            })
         end
     end
-    for _, img in ipairs(html_select(body, "img[src*='cdn.rawkuma.com']")) do add(img) end
-    if #pages == 0 then
-        for _, img in ipairs(html_select(body, "section[data-image-data] img")) do add(img) end
+    table.sort(images, function(a, b) return a.index < b.index end)
+    local pages, seen = {}, {}
+    for _, img in ipairs(images) do
+        if img.url ~= "" and not seen[img.url] then
+            seen[img.url] = true
+            table.insert(pages, img.url)
+        end
     end
     if #pages == 0 then
-        log_error("rawkuma: no page images found for " .. tostring(url))
+        log_error("rawkuma: no page images in chapter API for " .. tostring(url))
     end
     return pages
 end
 
 -- Легаси-фолбэк для сборок приложения без поддержки getPageList.
 function getChapterText(html, url)
-    local body = html
-    if not body or body == "" then
-        local r = http_get(url)
-        if not r.success then return "" end
-        body = r.body
-    end
     local out = {}
-    local pages, seen = {}, {}
-    for _, img in ipairs(html_select(body, "img[src*='cdn.rawkuma.com']")) do
-        local src = img.src
-        if src and src ~= "" and not seen[src] then
-            seen[src] = true
-            -- & → &amp;: jsoup декодирует атрибут при разборе <img>
-            table.insert(out, '<img src="' .. src:gsub("&", "&amp;") .. '">')
-        end
+    for _, src in ipairs(getPageList(html, url)) do
+        -- & → &amp;: jsoup декодирует атрибут при разборе <img>
+        table.insert(out, '<img src="' .. src:gsub("&", "&amp;") .. '">')
     end
     return table.concat(out, "\n")
 end
