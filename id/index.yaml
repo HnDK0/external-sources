@@ -73,11 +73,11 @@ sources:
     requires: ["catalog"]
   - id: "meionovels"
     name: "MeioNovels"
-    version: "1.1.0"
+    version: "1.1.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/meionovels.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/meionovels.png"
     language: "id"
-    requires: ["catalog"]
+    requires: ["catalog", "fetch", "meta", "content", "urls"]
   - id: "voratoon"
     name: "VoraToon"
     version: "1.0.2"
