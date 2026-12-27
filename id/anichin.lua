@@ -9,16 +9,22 @@
 
 id           = "anichin"
 name         = "Anichin"
-version      = "1.1.0"
-baseUrl      = "https://anichin.moe"
+version      = "1.1.1"
+-- Trailing slash is required: covers (wp-content/uploads) return CF 403 when
+-- Referer is "https://anichin.moe" and 200 only with "https://anichin.moe/".
+-- The app also uses baseUrl itself as the cover Referer (registerCoverReferers),
+-- so baseUrl must carry the slash too; SITE is used for building URLs.
+baseUrl      = "https://anichin.moe/"
+local SITE   = "https://anichin.moe"
 language     = "id"
 content_type = "video"
+referer      = "https://anichin.moe/"
 -- Иконка — favicon сайта (проверен 200): она квадратная (150x150),
 -- в отличие от логотипа 270x50.
 icon        = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/anichin.png"
 
-local CATALOG = baseUrl .. "/anime/"
-local SEARCH  = baseUrl .. "/?s="
+local CATALOG = SITE .. "/anime/"
+local SEARCH  = SITE .. "/?s="
 local BATCH_TIMEOUT = 10000
 
 -- ============ Guard: engine-API + общие либы (новые сборки NoveLA) ============
@@ -72,8 +78,8 @@ local function absUrl(href)
     if type(href) ~= "string" or href == "" then return "" end
     if href:sub(1, 2) == "//" then return "https:" .. href end
     if href:find("^https?://") then return href end
-    if href:sub(1, 1) == "/" then return baseUrl .. href end
-    return baseUrl .. "/" .. href
+    if href:sub(1, 1) == "/" then return SITE .. href end
+    return SITE .. "/" .. href
 end
 
 -- hostOf/origin — общая либа urls (origin хоста (scheme://host/) берётся
@@ -286,7 +292,7 @@ function getCatalogSearch(index, query)
     end
     local q = url_encode(query)
     local url = SEARCH .. q
-    if index > 0 then url = baseUrl .. "/page/" .. (index + 1) .. "/?s=" .. q end
+    if index > 0 then url = SITE .. "/page/" .. (index + 1) .. "/?s=" .. q end
     local body = fetchPage(url)
     if not body then return { items = {}, hasNext = false } end
     local items = collectBooks(body)
@@ -604,7 +610,7 @@ local RESOLVERS = {
 
 -- Значение option — base64 от <iframe src="..."> (atob на сайте). Метка option
 -- («Okru», «VidHide [ADS]») уходит в quality варианта. Разбор (включая
--- regex-фоллбэки для регистра/кавычек) — общая либа mirrors; baseUrl нужен
+-- regex-фоллбэки для регистра/кавычек) — общая либа mirrors; SITE нужен
 -- либе для абсолютизации относительных embed.
 function getVideoList(episodeUrl)
     ensureEngine()
@@ -613,7 +619,7 @@ function getVideoList(episodeUrl)
         log_error("Anichin: episode request failed (HTTP " .. tostring(r.code) .. ")")
         return {}
     end
-    local options = MIRRORS.mirrorOptions(r.body, baseUrl)
+    local options = MIRRORS.mirrorOptions(r.body, SITE)
     if not options or #options == 0 then
         log_error("Anichin: no mirror list on " .. tostring(episodeUrl))
         return {}
