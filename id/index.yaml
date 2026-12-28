@@ -78,6 +78,14 @@ sources:
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/meionovels.png"
     language: "id"
     requires: ["catalog", "fetch", "meta", "content", "urls"]
+  - id: "nekopoi"
+    name: "NekoPoi"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/nekopoi.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/nekopoi.png"
+    language: "id"
+    content_type: "video"
+    requires: ["urls", "catalog", "fetch", "meta", "dood"]
   - id: "nontonanime_id"
     name: "NontonAnime.id"
     version: "1.0.0"
