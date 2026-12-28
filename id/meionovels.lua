@@ -1,7 +1,7 @@
 -- ── Metadata ──────────────────────────────────────────────────────────────────
 id             = "meionovels"
 name           = "MeioNovels"
-version        = "1.1.1"
+version        = "1.1.2"
 baseUrl        = "https://meionovels.com"
 language       = "id"
 icon           = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/meionovels.png"
@@ -386,11 +386,12 @@ function getChapterList(bookUrl)
 
         local added = 0
         -- The decoy a.trap-link sits inside .chapter-scroll (/baca/arsip/.../chapter-363):
-        -- require a real /novel/ reader URL.
-        local anchors = html_select(html, "#daftar-chapter .chapter-scroll a[href*='/novel/'][href*='/chapter-']")
+        -- require a real /novel/<slug>/<chapter>/ reader URL. LN chapters use
+        -- volume-N-chapter-M and named slugs (prolog, selingan, epilog, ...).
+        local anchors = html_select(html, "#daftar-chapter .chapter-scroll a[href*='/novel/']")
         for _, a in ipairs(anchors) do
             local chUrl = absUrl(a.href)
-            if chUrl:match("^https?://[^/]+/novel/.+/chapter%-%d+/?$") and not seen[chUrl] then
+            if chUrl:match("^https?://[^/]+/novel/[^/]+/[^/#?]+/?$") and not seen[chUrl] then
                 seen[chUrl] = true
                 local spans = html_select(a.html, "span")
                 local label = spans[1] and string_clean(spans[1].text) or ""
@@ -404,9 +405,11 @@ function getChapterList(bookUrl)
                 if html_select_first(a.html, "span[title*='terkunci']") ~= nil then
                     label = label .. " 🔒"
                 end
+                local volNum = chUrl:match("/volume%-(%d+)%-chapter%-%d+/?$")
                 chapters[#chapters + 1] = {
-                    title = string_clean(label),
-                    url   = chUrl,
+                    title  = string_clean(label),
+                    url    = chUrl,
+                    volume = volNum and ("Volume " .. volNum) or nil,
                 }
                 added = added + 1
             end
