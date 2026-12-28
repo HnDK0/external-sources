@@ -1,7 +1,7 @@
 -- ── Metadata ──────────────────────────────────────────────────────────────────
 id             = "meionovels"
 name           = "MeioNovels"
-version        = "1.1.2"
+version        = "1.1.3"
 baseUrl        = "https://meionovels.com"
 language       = "id"
 icon           = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/meionovels.png"
@@ -385,33 +385,43 @@ function getChapterList(bookUrl)
         end
 
         local added = 0
-        -- The decoy a.trap-link sits inside .chapter-scroll (/baca/arsip/.../chapter-363):
-        -- require a real /novel/<slug>/<chapter>/ reader URL. LN chapters use
+        -- Each chapter group is a div.overflow-hidden wrapper; LN groups carry
+        -- an h3 "Volume N" heading, flat books have none. The decoy a.trap-link
+        -- sits inside .chapter-scroll (/baca/arsip/.../chapter-363), so require
+        -- a real /novel/<slug>/<chapter>/ reader URL. LN chapters use
         -- volume-N-chapter-M and named slugs (prolog, selingan, epilog, ...).
-        local anchors = html_select(html, "#daftar-chapter .chapter-scroll a[href*='/novel/']")
-        for _, a in ipairs(anchors) do
-            local chUrl = absUrl(a.href)
-            if chUrl:match("^https?://[^/]+/novel/[^/]+/[^/#?]+/?$") and not seen[chUrl] then
-                seen[chUrl] = true
-                local spans = html_select(a.html, "span")
-                local label = spans[1] and string_clean(spans[1].text) or ""
-                local subtitle = spans[2] and string_clean(spans[2].text) or ""
-                if label == "" then
-                    local num = chUrl:match("chapter%-(%d+)")
-                    label = num and ("Chapter " .. num) or string_clean(a.text)
+        for _, box in ipairs(html_select(html, "#daftar-chapter div.overflow-hidden")) do
+            local volEl = html_select_first(box.html, "h3 button span")
+            local volTitle = volEl and string_clean(volEl.text) or ""
+            if volTitle == "" then volTitle = nil end
+            for _, a in ipairs(html_select(box.html, ".chapter-scroll a[href*='/novel/']")) do
+                local chUrl = absUrl(a.href)
+                if chUrl:match("^https?://[^/]+/novel/[^/]+/[^/#?]+/?$") and not seen[chUrl] then
+                    seen[chUrl] = true
+                    local spans = html_select(a.html, "span")
+                    local label = spans[1] and string_clean(spans[1].text) or ""
+                    local subtitle = spans[2] and string_clean(spans[2].text) or ""
+                    if label == "" then
+                        local num = chUrl:match("chapter%-(%d+)")
+                        label = num and ("Chapter " .. num) or string_clean(a.text)
+                    end
+                    if subtitle ~= "" then label = label .. ": " .. subtitle end
+                    -- Paid chapters carry a lock span (title="Chapter terkunci — N koin").
+                    if html_select_first(a.html, "span[title*='terkunci']") ~= nil then
+                        label = label .. " 🔒"
+                    end
+                    local title = string_clean(label)
+                    if volTitle and string.lower(title):sub(1, #volTitle) ~= string.lower(volTitle) then
+                        title = volTitle .. " · " .. title
+                    end
+                    local volNum = chUrl:match("/volume%-(%d+)%-chapter%-%d+/?$")
+                    chapters[#chapters + 1] = {
+                        title  = title,
+                        url    = chUrl,
+                        volume = volTitle or (volNum and ("Volume " .. volNum) or nil),
+                    }
+                    added = added + 1
                 end
-                if subtitle ~= "" then label = label .. ": " .. subtitle end
-                -- Paid chapters carry a lock span (title="Chapter terkunci — N koin").
-                if html_select_first(a.html, "span[title*='terkunci']") ~= nil then
-                    label = label .. " 🔒"
-                end
-                local volNum = chUrl:match("/volume%-(%d+)%-chapter%-%d+/?$")
-                chapters[#chapters + 1] = {
-                    title  = string_clean(label),
-                    url    = chUrl,
-                    volume = volNum and ("Volume " .. volNum) or nil,
-                }
-                added = added + 1
             end
         end
         if added == 0 then break end
