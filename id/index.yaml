@@ -78,6 +78,22 @@ sources:
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/meionovels.png"
     language: "id"
     requires: ["catalog", "fetch", "meta", "content", "urls"]
+  - id: "nontonanime_id"
+    name: "NontonAnime.id"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/nontonanime_id.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/nontonanime_id.png"
+    language: "id"
+    content_type: "video"
+    requires: ["urls", "blogger", "yoredesu", "desustream", "abyssplayer", "vidhigh", "filedon", "playernontonku", "uqload", "mega", "pixeldrain", "dood", "megaplay", "mediadelivery", "rpmvip"]
+  - id: "nontonanimeid_boats"
+    name: "NontonAnimeID.boats"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/nontonanimeid_boats.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/nontonanimeid_boats.png"
+    language: "id"
+    content_type: "video"
+    requires: ["urls", "okru", "rpmvip"]
   - id: "voratoon"
     name: "VoraToon"
     version: "1.0.2"
