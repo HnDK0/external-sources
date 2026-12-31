@@ -4,11 +4,12 @@
 --      Decrypt media: AES-256-CTR, key = hex(md5("user_id:slug:md5_id"))
 --      (32 ASCII bytes), IV = first 16 ASCII chars of that hex.
 --      Decrypted JSON has mp4.sources/fristDatas. Live 2026-12-31: a source
---      may carry the CDN origin in url (or file) plus the file path in
---      sources[].path — the origin alone answers 404, so path is joined
---      onto the base (url or file); a path-less source keeps its url/file
---      as before. Otherwise resolve() returns nil + reason (plugin logs
---      skip; no embed fallback — player top-redirects to abyss.to).
+--      with a non-empty sources[].path points at AES-CTR-encrypted SW
+--      chunks (the player's SW decrypts them; the bytes are not playable
+--      media), so those nodes produce no source. A path-less source keeps
+--      its url/file as before. Otherwise resolve() returns nil + reason.
+--      (Plugin logs skip; no embed fallback — player top-redirects to
+--      abyss.to.)
 -- Loaded via require_lib("abyssplayer"); uses engine base64_decode_bytes,
 -- md5, aes_ctr, json_parse.
 -- =====================================================================
@@ -83,16 +84,8 @@ local function collectNode(node, out, seen, label, defaultMime)
     if type(node) ~= "table" then return end
     local nodeLabel = type(node.label) == "string" and node.label or label
     local path = type(node.path) == "string" and node.path or ""
-    if path ~= "" then
-        local base = type(node.url) == "string" and node.url or nil
-        if type(base) ~= "string" or base == "" then
-            base = type(node.file) == "string" and node.file or nil
-        end
-        if type(base) == "string" and base ~= "" then
-            local joined = base:gsub("/+$", "") .. "/" .. path:gsub("^/+", "")
-            addSource(out, seen, joined, nodeLabel, defaultMime)
-        end
-    else
+    -- Non-empty path = encrypted SW chunk; skip, it is not a direct stream.
+    if path == "" then
         if type(node.file) == "string" then
             addSource(out, seen, node.file, nodeLabel, defaultMime)
         end
@@ -142,7 +135,7 @@ function M.resolve(body)
         collectNode(data.hls, out, seen, "hls", "hls")
     end
     if #out == 0 then
-        return nil, "no single stream URL (SW chunks only: fristDatas)"
+        return nil, "no direct stream URL (SW chunks are AES-CTR encrypted)"
     end
     return out
 end

@@ -69,18 +69,31 @@ function M.resolve(body)
 end
 
 -- Auto contract for autoresolve: embed page GET + packed-JS decode.
--- Covers morencius.com and the vidhide family (vidhidepro.com itself is in
--- the autoresolve DEAD table and never reaches this lib).
+-- Covers morencius.com and the vidhide family. vidhidepro.com/v/<slug>
+-- answers 404 while the same slug lives on morencius.com/v/<slug>, so
+-- vidhidepro.com embeds are rewritten to morencius.com before fetching.
 -- Live 2026-12-31: morencius.com/v/ds6v9dwuogb7 -> hls3/hls2 manifests 200
 -- #EXTM3U, segments 206 without Referer.
-M.autoHosts = { "morencius.com", "vidhide." }
+M.autoHosts = { "morencius.com", "vidhide.", "vidhidepro.com" }
+
+-- vidhidepro.com / www.vidhidepro.com -> morencius.com (same path/query/
+-- fragment); other hosts unchanged.
+local function embedUrl(url)
+    if type(url) ~= "string" or url == "" then return url end
+    local _, host, rest = url:match("^(https?://)([^/?#]+)(.*)$")
+    if not host then return url end
+    local hostOnly = host:lower():match("^([^:]+)") or host:lower()
+    if hostOnly == "vidhidepro.com" or hostOnly == "www.vidhidepro.com" then
+        return "https://morencius.com" .. rest
+    end
+    return url
+end
 
 -- Player priority is links.hls4 || links.hls3 || links.hls2. On Kuramanime
 -- (morencius.com, live 2026-12-31) hls4 is a path-relative URL
 -- ("/stream/<...>/master.m3u8"), which resolve() drops because it keeps
--- only absolute URLs; resolve it against the embed origin here and put it
--- first (it answers 200 #EXTM3U).
-local function relativeHls4(body, embedUrl)
+-- only absolute URLs; resolve it against the embed origin here.
+local function relativeHls4(body, baseUrl)
     if type(body) ~= "string" or body == "" then return nil end
     local text = body
     if body:find("p,a,c,k,e,d", 1, true) and type(unpack_packed) == "function" then
@@ -92,26 +105,28 @@ local function relativeHls4(body, embedUrl)
     v = v:gsub("\\/", "/"):gsub("\\u0026", "&"):gsub("&amp;", "&")
     if v:find("^https?://") then return v end
     if v:sub(1, 2) == "//" then return "https:" .. v end
-    local origin = (embedUrl or ""):match("^(https?://[^/?#]+)")
+    local origin = (baseUrl or ""):match("^(https?://[^/?#]+)")
     if not origin then return nil end
     return origin .. (v:sub(1, 1) == "/" and v or ("/" .. v))
 end
 
+-- One best stream per mirror: hls4 (absolute or resolved against the embed
+-- origin), else the first valid URL from resolve() (hls4->hls3->hls2 order).
 M.auto = {
     plan = function(entry, opts)
-        return { url = entry.url }
+        return { url = embedUrl(entry.url) }
     end,
     finish = function(body, entry, opts)
-        local out, seen = {}, {}
+        local out = {}
         local function add(url, mime)
-            if type(url) ~= "string" or url == "" or seen[url] then return end
-            if not url:find("^https?://") then return end
-            seen[url] = true
-            out[#out + 1] = { url = url, mime = mime or "hls" }
+            if type(url) ~= "string" or url == "" then return false end
+            if not url:find("^https?://") then return false end
+            out[1] = { url = url, mime = mime or "hls" }
+            return true
         end
-        add(relativeHls4(body, entry.url), "hls")
+        if add(relativeHls4(body, embedUrl(entry.url)), "hls") then return out end
         for _, s in ipairs(M.resolve(body) or {}) do
-            if type(s) == "table" then add(s.url, s.mime or "hls") end
+            if type(s) == "table" and add(s.url, s.mime or "hls") then return out end
         end
         return out
     end,

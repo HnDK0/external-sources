@@ -9,16 +9,17 @@
 -- #daftarepisode li a[href*="/nonton-"] (сайт отдаёт новые→старые).
 -- Эпизод — select.mirror (base64 option → iframe, lib mirrors), потоки —
 -- через autoresolve (hoster-либы: blogger, youupload, mega,
--- vidhide/morencius, abyssplayer, gdriveplayer, desustream, filedon, okru,
--- dailymotion; мёртвые хосты (vidhidepro и др.) в DEAD). Неразрешённые —
--- mime="embed" в конец списка.
+-- vidhide/morencius, gdriveplayer, desustream, filedon, okru, dailymotion;
+-- vidhidepro → morencius rewrite в vidhide; abyssplayer (SW-шифрованные
+-- чанки) и др. мёртвые хосты в DEAD). Неразрешённые — mime="embed" в конец
+-- списка.
 -- Разведка и проверка — 2026-12-31 (live-прогоны ep1/ep12 Ao no Hako S2).
 -- UNVERIFIED: mega:// и mime="embed" на устройстве, хостеры okru /
 -- dailymotion / gdriveplayer / desustream / filedon (в ep1/ep12 не встретились).
 
 id           = "animasu"
 name         = "Animasu"
-version      = "1.0.0"
+version      = "1.0.1"
 baseUrl      = "https://v18.animasu.dog/"
 local SITE   = "https://v18.animasu.dog"
 language     = "id"
@@ -463,6 +464,51 @@ local function hostOf(url)
     return ((url or ""):match("^https?://([^/?#]+)") or ""):lower()
 end
 
+local RESOLVER_NAMES = {
+    blogger = "Blogger",
+    mega = "MEGA",
+    abyssplayer = "Abyssplayer",
+    vidhide = "VidHide",
+    yourupload = "YourUpload",
+    gdriveplayer = "GDrive",
+    okru = "OK.ru",
+    dailymotion = "Dailymotion",
+    desustream = "DesuStream",
+    filedon = "Filedon",
+    rpmpub = "RPM",
+}
+
+local HOST_NAMES = {
+    ["www.yourupload.com"] = "YourUpload",
+    ["yourupload.com"] = "YourUpload",
+    ["player.abyssplayer.com"] = "Abyssplayer",
+    ["abyssplayer.com"] = "Abyssplayer",
+    ["vidhidepro.com"] = "VidHide",
+    ["www.vidhidepro.com"] = "VidHide",
+    ["morencius.com"] = "VidHide",
+    ["www.morencius.com"] = "VidHide",
+}
+
+local function resolverDisplay(id)
+    if type(id) ~= "string" or id == "" then return "" end
+    return RESOLVER_NAMES[id:lower()] or id
+end
+
+local function hostDisplay(host)
+    if type(host) ~= "string" or host == "" then return "" end
+    local name = HOST_NAMES[host]
+    if name then return name end
+    return (host:gsub("^www%.", ""))
+end
+
+-- Mirror label is the part before the first " · " (e.g. "480p [1]").
+local function baseLabel(quality)
+    local q = type(quality) == "string" and quality or ""
+    local pos = q:find(" · ", 1, true)
+    if pos then q = q:sub(1, pos - 1) end
+    return q
+end
+
 function getVideoList(episodeUrl)
     ensureEngine()
     local r = http_get(episodeUrl, { timeout = PAGE_TIMEOUT })
@@ -494,11 +540,20 @@ function getVideoList(episodeUrl)
     local all = {}
     if type(resolved) == "table" then
         for _, item in ipairs(resolved) do
-            local quality = type(item.quality) == "string" and item.quality or ""
+            local base = baseLabel(item.quality)
             local resolver = type(item.resolver) == "string" and item.resolver or ""
-            if resolver ~= "" and not quality:lower():find(resolver:lower(), 1, true) then
-                quality = quality ~= "" and (quality .. " · " .. resolver) or resolver
+            local name = resolverDisplay(resolver)
+            local quality
+            if name == "" then
+                quality = base
+            elseif base == "" then
+                quality = name
+            elseif base:lower():find(name:lower(), 1, true) then
+                quality = base
+            else
+                quality = base .. " · " .. name
             end
+            if quality == "" then quality = "Stream" end
             all[#all + 1] = {
                 url      = item.url,
                 quality  = quality,
@@ -510,11 +565,15 @@ function getVideoList(episodeUrl)
     end
     if type(unresolved) == "table" then
         for _, item in ipairs(unresolved) do
-            local label = type(item.label) == "string" and item.label or ""
-            local host = hostOf(item.url)
-            local quality = label
-            if host ~= "" then
-                quality = label ~= "" and (label .. " · " .. host) or host
+            local base = type(item.label) == "string" and item.label or ""
+            local name = hostDisplay(hostOf(item.url))
+            local quality
+            if name == "" then
+                quality = base
+            elseif base == "" then
+                quality = name
+            else
+                quality = base .. " · " .. name
             end
             if quality == "" then quality = "embed" end
             all[#all + 1] = {

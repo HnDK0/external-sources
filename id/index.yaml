@@ -11,7 +11,7 @@ sources:
     requires: ["urls", "okru", "dailymotion", "dood", "dtube", "mirrors", "catalog"]
   - id: "animasu"
     name: "Animasu"
-    version: "1.0.0"
+    version: "1.0.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/animasu.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/animasu.png"
     language: "id"
@@ -81,7 +81,7 @@ sources:
     requires: ["catalog"]
   - id: "kuramanime"
     name: "Kuramanime"
-    version: "1.0.0"
+    version: "1.0.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/kuramanime.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/kuramanime.png"
     language: "id"

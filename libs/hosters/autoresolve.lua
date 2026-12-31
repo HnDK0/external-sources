@@ -59,7 +59,7 @@ end
 -- DEAD hosts (confirmed unreachable; skip before any network)
 -- =====================================================================
 local DEAD = {
-    { pattern = "vidhidepro.com",     reason = "parked; /v/* returns nginx 404" },
+    { pattern = "abyssplayer.com",    reason = "media is AES-CTR SW-encrypted chunks, not directly playable" },
     { pattern = "bestx.stream",       reason = "parklogic redirect" },
     { pattern = "short.icu",          reason = "connection fails (000)" },
     { pattern = "short.ink",          reason = "connection fails (000)" },
@@ -124,7 +124,7 @@ local HOST_HINTS = {
     { id = "vidbom", hints = { "vadb", "vidb", "vedb", "vadp", "vidp", "vedp", "myvid", "myviid", "segavid", "dshar" } },
     { id = "videa", hints = { "videa.hu" } },
     { id = "videas", hints = { "videas.fr" } },
-    { id = "vidhide", hints = { "morencius.com", "vidhide." } },
+    { id = "vidhide", hints = { "morencius.com", "vidhide.", "vidhidepro.com" } },
     { id = "vidhigh", hints = { "vidhigh" } },
     { id = "vidmoly", hints = { "vidmoly" } },
     { id = "vidyard", hints = { "vidyard" } },

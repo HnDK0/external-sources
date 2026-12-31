@@ -19,7 +19,7 @@
 
 id           = "kuramanime"
 name         = "Kuramanime"
-version      = "1.0.0"
+version      = "1.0.1"
 baseUrl      = "https://v21.kuramanime.bet/"
 local SITE   = "https://v21.kuramanime.bet"
 language     = "id"
@@ -132,6 +132,23 @@ end
 local function collectCards(body)
     local items, seen = {}, {}
     if type(body) ~= "string" then return items end
+    local function addItem(url, title, cover, epText, badges)
+        if url == "" or title == "" or seen[url] then return end
+        seen[url] = true
+        local item = { title = title, url = url }
+        if type(cover) == "string" and cover ~= "" then item.cover = absUrl(cover) end
+        if type(epText) == "string" then
+            local rating = formatRating(string_clean(epText))
+            if rating then item.rating = rating end
+        end
+        if badges then
+            if badges[1] then item.bottomLeftBadge = badges[1] end
+            if badges[2] then item.bottomRightBadge = badges[2] end
+        end
+        items[#items + 1] = item
+    end
+
+    -- Desktop markup.
     for _, card in ipairs(html_select(body, ".product__item")) do
         local a = html_select_first(card.html, "h5 a")
             or html_select_first(card.html, 'a[href*="/anime/"]')
@@ -139,32 +156,48 @@ local function collectCards(body)
             local href = a:attr("href") or a.href
             if type(href) == "string" then
                 href = href:gsub("/episode/%d+/?$", "")
-                local url = absUrl(href)
-                local title = string_clean(html_text(a.html))
-                if url ~= "" and title ~= "" and not seen[url] then
-                    seen[url] = true
-                    local item = { title = title, url = url }
-                    local pic = html_select_first(card.html, ".set-bg")
-                    if pic then
-                        local cover = pic:attr("data-setbg")
-                        if type(cover) == "string" and cover ~= "" then
-                            item.cover = absUrl(cover)
-                        end
-                    end
-                    local ep = html_select_first(card.html, ".ep")
-                    if ep then
-                        local rating = formatRating(string_clean(html_text(ep.html)))
-                        if rating then item.rating = rating end
-                    end
-                    local badges = {}
-                    for _, li in ipairs(html_select(card.html, ".product__item__text ul li")) do
-                        local text = string_clean(html_text(li.html))
-                        if text ~= "" then badges[#badges + 1] = text end
-                    end
-                    if badges[1] then item.bottomLeftBadge = badges[1] end
-                    if badges[2] then item.bottomRightBadge = badges[2] end
-                    items[#items + 1] = item
+                local pic = html_select_first(card.html, ".set-bg")
+                local ep = html_select_first(card.html, ".ep")
+                local badges = {}
+                for _, li in ipairs(html_select(card.html, ".product__item__text ul li")) do
+                    local text = string_clean(html_text(li.html))
+                    if text ~= "" then badges[#badges + 1] = text end
                 end
+                addItem(absUrl(href), string_clean(html_text(a.html)),
+                    pic and pic:attr("data-setbg") or nil,
+                    ep and html_text(ep.html) or nil, badges)
+            end
+        end
+    end
+
+    -- Mobile markup (the app's default mobile UA receives this layout):
+    -- `<a href="/anime/..."><div class="product__sidebar__view__item set-bg">`.
+    if #items == 0 then
+        local anchors = html_select(body, "#animeList .filter__gallery > a")
+        if #anchors == 0 then anchors = html_select(body, ".filter__gallery > a") end
+        for _, a in ipairs(anchors) do
+            local href = a:attr("href") or a.href
+            if type(href) == "string" then
+                href = href:gsub("/episode/%d+/?$", "")
+                local titleEl = html_select_first(a.html, "h5.sidebar-title-h5")
+                    or html_select_first(a.html, "h5")
+                local title = titleEl and string_clean(html_text(titleEl.html)) or ""
+                local pic = html_select_first(a.html, ".set-bg[data-setbg]")
+                    or html_select_first(a.html, ".set-bg")
+                local ep = html_select_first(a.html, ".ep")
+                local viewEl = html_select_first(a.html, ".view")
+                local statusEl = html_select_first(a.html, ".d-none")
+                local badges = {}
+                if viewEl then
+                    local text = string_clean(html_text(viewEl.html))
+                    if text ~= "" then badges[#badges + 1] = text end
+                end
+                if statusEl then
+                    local text = string_clean(html_text(statusEl.html))
+                    if text ~= "" then badges[#badges + 1] = text end
+                end
+                addItem(absUrl(href), title, pic and pic:attr("data-setbg") or nil,
+                    ep and html_text(ep.html) or nil, badges)
             end
         end
     end
@@ -325,7 +358,7 @@ function getBookDescription(bookUrl)
     local el = html_select_first(body, "#synopsisField")
     if not el then return nil end
     local text = string_trim(html_text(el.html))
-    text = text:gsub("%s*LIHAT%s+SEMUA%s*[▼▼]?%s*$", "")
+    text = text:gsub("%s*LIHAT%s+SEMUA.*$", "")
     text = string_trim(text)
     if text == "" then return nil end
     return text
