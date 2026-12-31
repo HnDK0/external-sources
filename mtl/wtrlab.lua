@@ -3,11 +3,11 @@
 -- ── Metadata ───────────────────────────────────────────────────────────────
 id = "wtrlab"
 name = "WTR-LAB"
-version = "1.2.2"
+version = "1.2.3"
 baseUrl = "https://wtr-lab.com/"
 language = "MTL"
 icon = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/wtr-lab.png"
-description = "Machine-translated novels (wtr-lab.com). AI, raw (web), and Web+ translation modes, full novel-finder filters. If a 'Security Check' error appears, open any chapter of the book in the integrated browser, complete the verification, then retry."
+description = "Machine-translated novels (wtr-lab.com). AI, raw (web), and Web+ translation modes, full novel-finder filters. If a Cloudflare verification error appears, open any chapter of the book in the integrated browser, complete the verification, then retry."
 
 -- GUARD: old app builds without the engine APIs (base64_decode_bytes/aes_gcm_decrypt).
 -- Called from every public function; show_error is async in prod, hence the
@@ -1477,7 +1477,6 @@ local function fetchChapterJson(novelId, chapterNo, chapterUrl, translateParam)
     end
 
     local MAX_ATTEMPTS = 3
-    local lastTurnstileCount = nil
 
     for attempt = 1, MAX_ATTEMPTS do
         local r = http_post(baseUrl .. "api/reader/get", requestBody, {
@@ -1486,18 +1485,21 @@ local function fetchChapterJson(novelId, chapterNo, chapterUrl, translateParam)
 
         if not r.success then
             log_error("wtrlab: API reader/get failed code=" .. tostring(r.code) .. " body=" .. tostring(r.body):sub(1, 120))
-            error("WTR-Lab API request failed (code " .. tostring(r.code) .. "). " ..
-                "If this mentions Cloudflare, complete the challenge once in the integrated browser and retry.")
+            local msg = "The request failed (code " .. tostring(r.code) .. "). " ..
+                "Check your connection, or open a chapter in the built-in browser and complete any verification, then try again."
+            show_error("WTR-LAB", msg)
+            error(msg, 0)
         end
 
         local json = json_parse(r.body)
         if not json then
-            error("WTR-Lab returned an unexpected response (not JSON). " ..
-                "This is usually a Cloudflare challenge — open the chapter once in the integrated browser, then retry.")
+            local msg = "The server returned an unexpected response. " ..
+                "Open a chapter in the built-in browser, complete the verification if prompted, then try again."
+            show_error("WTR-LAB", msg)
+            error(msg, 0)
         end
 
         if json.requireTurnstile then
-            lastTurnstileCount = json.count
             if attempt < MAX_ATTEMPTS then
                 -- The block is enforced per backend instance and is intermittent:
                 -- a short backoff often lands on a healthy instance.
@@ -1508,11 +1510,19 @@ local function fetchChapterJson(novelId, chapterNo, chapterUrl, translateParam)
             end
         elseif json.success == false then
             local errCode = json.code or "?"
-            local errMsg = json.message or json.error or "Unknown API error"
+            local msg
             if tostring(errCode) == "1401" then
-                errMsg = errMsg .. " (guest preview limit — log in via the built-in browser and retry)"
+                msg = "The server rejected the request (1401). " ..
+                    "Sign in through the built-in browser or switch the mode to Raw (Web)/Web+ " ..
+                    "in the plugin settings, then try again."
+            else
+                local errMsg = json.message
+                if type(errMsg) ~= "string" then errMsg = json.error end
+                if type(errMsg) ~= "string" or errMsg == "" then errMsg = "Unknown API error" end
+                msg = "[" .. tostring(errCode) .. "] " .. errMsg
             end
-            error("[" .. tostring(errCode) .. "] " .. errMsg)
+            show_error("WTR-LAB", msg)
+            error(msg, 0)
         else
             -- The API stopped inlining the body: a successful reply carries content_url
             -- instead of `data` (frontend hydrateReaderContent does the same GET).
@@ -1522,17 +1532,19 @@ local function fetchChapterJson(novelId, chapterNo, chapterUrl, translateParam)
                 if cj and cj.data then
                     json.data = cj.data
                 else
-                    error("WTR-Lab content fetch failed (code " .. tostring(cr.code) .. ")")
+                    local msg = "The chapter content could not be loaded (code " .. tostring(cr.code) .. "). Try again later."
+                    show_error("WTR-LAB", msg)
+                    error(msg, 0)
                 end
             end
             return json
         end
     end
 
-    error("WTR-Lab security check required (rate limit reached, " ..
-        tostring(lastTurnstileCount) .. "/15 requests).\n" ..
-        "Fix: open ANY chapter of this book in the integrated browser (browser icon on the book/chapter page), " ..
-        "tap 'Verify you are human' once, then download again. This resets the limit for your IP.")
+    local lastMsg = "Cloudflare verification is required. " ..
+        "Open a chapter in the built-in browser, complete the verification, then try again."
+    show_error("WTR-LAB", lastMsg)
+    error(lastMsg, 0)
 end
 
 function getChapterText(html, chapterUrl)
@@ -1597,8 +1609,9 @@ function getChapterText(html, chapterUrl)
 
     local resolvedBody = decryptBody(rawBody)
     if not resolvedBody then
-        error("WTR-Lab chapter body is encrypted and could not be decrypted " ..
-            "(local AES-GCM failed and the fallback proxy is unreachable). Try again later.")
+        local msg = "The chapter content could not be decrypted. Try again later."
+        show_error("WTR-LAB", msg)
+        error(msg, 0)
     end
 
     -- ── v2 book-level glossary (Chinese original → preferred translation) ──
@@ -1718,7 +1731,7 @@ function getSettingsSchema()
     }, {
         key = PREF_DELAY,
         type = "select",
-        label = "Chapter Fetch Delay (may reduce 'Security Check' triggers)",
+        label = "Chapter Fetch Delay (may reduce Cloudflare verification triggers)",
         current = tostring(getChapterDelay()),
         options = {{
             value = "0",
