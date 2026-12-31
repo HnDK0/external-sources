@@ -46,4 +46,19 @@ function M.resolve(link, referer)
     return { url = current }
 end
 
+M.autoHosts = { "dropbox.com" }
+
+M.auto = {
+    finish = function(body, entry, opts)
+        local referer = type(opts) == "table" and opts.referer or nil
+        local res = M.resolve(entry.url, referer)
+        if type(res) ~= "table" or type(res.url) ~= "string" or res.url == "" then return {} end
+        local src = { url = res.url }
+        if type(referer) == "string" and referer ~= "" then
+            src.headers = { ["Referer"] = referer }
+        end
+        return { src }
+    end,
+}
+
 return M

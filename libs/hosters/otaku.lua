@@ -70,4 +70,28 @@ function M.resolve(html)
     return cfg.src, subtitles
 end
 
+-- Auto contract for autoresolve: provider page GET + window.__P parse.
+-- Note: provider pages have no fixed host; only URLs containing "otaku" match
+-- here (other providers stay unresolved) — UNVERIFIED live.
+M.autoHosts = { "otaku" }
+
+M.auto = {
+    match = function(url, host)
+        return (url or ""):lower():find("otaku", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local url = M.resolve(body)
+        if type(url) ~= "string" or url == "" then return {} end
+        local origin = (entry.url or ""):match("^(https?://[^/]+)")
+        local src = { url = url, mime = "hls" }
+        if origin then
+            src.headers = { ["Referer"] = origin .. "/" }
+        end
+        return { src }
+    end,
+}
+
 return M

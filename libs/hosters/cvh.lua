@@ -63,4 +63,37 @@ function M.sourceFrom(item, r)
     return { url = hls, quality = voiceLabel(item) }
 end
 
+local function videoId(url)
+    return (url or ""):match("/video/([%w_%-]+)")
+end
+
+M.autoHosts = { "cdnvideohub" }
+
+M.auto = {
+    match = function(url, host)
+        return (url or ""):lower():find("cdnvideohub", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        local low = (entry.url or ""):lower()
+        if not low:find("/api/v1/player/sv/video/", 1, true) then
+            return nil
+        end
+        local ref = type(opts) == "table" and type(opts.referer) == "string" and opts.referer or nil
+        local headers
+        if ref and ref ~= "" then
+            if ref:sub(-1) ~= "/" then ref = ref .. "/" end
+            local origin = ref:match("^(https?://[^/]+)") or ref
+            headers = { ["Referer"] = ref, ["Origin"] = origin }
+        end
+        return { url = entry.url, headers = headers }
+    end,
+    finish = function(body, entry, opts)
+        local item = { vkId = videoId(entry.url) }
+        local resp = { success = type(body) == "string", body = body, code = 200 }
+        local src = M.sourceFrom(item, resp)
+        if type(src) ~= "table" or type(src.url) ~= "string" or src.url == "" then return {} end
+        return { { url = src.url, name = src.quality } }
+    end,
+}
+
 return M

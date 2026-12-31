@@ -28,4 +28,16 @@ function M.resolve(server, url)
     return { url = "https://pixeldrain.com/api/file/" .. fileId, mime = "mp4" }, true
 end
 
+-- Auto contract for autoresolve: no HTTP, deterministic mapping.
+-- UNVERIFIED live via autoresolve.
+M.autoHosts = { "pixeldrain" }
+
+M.auto = {
+    finish = function(body, entry, opts)
+        local src = M.resolve("pdrain", entry.url)
+        if type(src) ~= "table" or type(src.url) ~= "string" or src.url == "" then return {} end
+        return { { url = src.url, mime = src.mime or "mp4" } }
+    end,
+}
+
 return M

@@ -175,4 +175,54 @@ function M.parseResponse(body)
     return out
 end
 
+local function bloggerTarget(url)
+    local low = (url or ""):lower()
+    if not low:find("yoreplayer", 1, true) then return url end
+    local target = M.videoUrlFromYoreplayer(url)
+    return type(target) == "string" and target or nil
+end
+
+M.autoHosts = { "blogger.com/video.g", "yoreplayer" }
+
+M.auto = {
+    match = function(url, host)
+        local low = (url or ""):lower()
+        return low:find("blogger.com/video.g", 1, true) ~= nil
+            or low:find("yoreplayer", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        local target = bloggerTarget(entry.url)
+        if not target then return nil end
+        local token = M.extractToken(target)
+        if not token then return nil end
+        return { url = M.pageUrl(token) }
+    end,
+    finish = function(body, entry, opts)
+        local target = bloggerTarget(entry.url)
+        local token = target and M.extractToken(target)
+        if not token then return {} end
+        local sid, bl = M.parsePage(body)
+        if not sid or not bl then return {} end
+        local rpcUrl = M.batchexecuteUrl(sid, bl, "12345")
+        local okPost, pr = pcall(http_post, rpcUrl, M.requestBody(token), {
+            headers = M.requestHeaders(),
+        })
+        if not okPost or type(pr) ~= "table" or not pr.success then return {} end
+        local list = M.parseResponse(pr.body)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = {
+                    url = s.url,
+                    mime = s.mime or "mp4",
+                    name = s.label,
+                    headers = { ["Referer"] = "https://www.blogger.com/" },
+                }
+            end
+        end
+        return out
+    end,
+}
+
 return M

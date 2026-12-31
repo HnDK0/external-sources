@@ -37,4 +37,18 @@ function M.extract(embedUrl)
     return url, "mp4", origin .. "/"
 end
 
+M.autoHosts = { "hexload" }
+
+M.auto = {
+    finish = function(body, entry, opts)
+        local url, mime, ref = M.extract(entry.url)
+        if type(url) ~= "string" or url == "" then return {} end
+        local src = { url = url, mime = mime or "mp4" }
+        if type(ref) == "string" and ref ~= "" then
+            src.headers = { ["Referer"] = ref }
+        end
+        return { src }
+    end,
+}
+
 return M

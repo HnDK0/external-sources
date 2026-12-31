@@ -32,4 +32,26 @@ function M.extract(body, embedUrl)
     return src
 end
 
+-- Auto contract for autoresolve: 4shared embed GET, first <source>.
+-- UNVERIFIED live via autoresolve.
+M.autoHosts = { "4shared" }
+
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local url = M.extract(body, entry.url)
+        if type(url) ~= "string" or url == "" then return {} end
+        return { { url = url, mime = autoMimeOf(url), headers = { ["Referer"] = entry.url } } }
+    end,
+}
+
 return M

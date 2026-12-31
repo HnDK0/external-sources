@@ -24,4 +24,40 @@ function M.resolve(body)
     return { { url = url, mime = "hls" } }
 end
 
+local function apiUrl(url)
+    local low = (url or ""):lower()
+    if low:find("api.d.tube/videos/", 1, true) then return url end
+    local id = (url or ""):match("[?&]v=([^&#]+)")
+    if not id or id == "" then return nil end
+    return "https://api.d.tube/videos/" .. id
+end
+
+M.autoHosts = { "d.tube" }
+
+M.auto = {
+    match = function(url, host)
+        local low = (url or ""):lower()
+        return low:find("d.tube", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        local url = apiUrl(entry.url)
+        if not url then return nil end
+        return {
+            url = url,
+            headers = { ["Referer"] = "https://play.d.tube/" },
+        }
+    end,
+    finish = function(body, entry, opts)
+        local list = M.resolve(body)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = s.mime or "hls" }
+            end
+        end
+        return out
+    end,
+}
+
 return M

@@ -76,4 +76,44 @@ function M.resolve(body, link, fetch)
     return urls, finalRef, tried, path
 end
 
+-- Hosts cover the hgcloud rotator family.
+M.autoHosts = {
+    "hgcloud", "streamwish", "hglink", "vibuxer", "hanerix", "audinifer", "playnixes",
+}
+
+M.auto = {
+    match = function(url, host)
+        local h = (host or ""):lower()
+        for _, p in ipairs(M.autoHosts) do
+            if h:find(p, 1, true) then return true end
+        end
+        return false
+    end,
+    plan = function(entry, opts)
+        local headers = nil
+        if type(opts) == "table" and type(opts.referer) == "string" and opts.referer ~= "" then
+            headers = { ["Referer"] = opts.referer }
+        end
+        return { url = entry.url, headers = headers }
+    end,
+    finish = function(body, entry, opts)
+        local fetch = function(url, ref)
+            local r = http_get(url, { timeout = 8000, headers = { ["Referer"] = ref } })
+            local code = r and r.code or -1
+            local text = (r and type(r.body) == "string") and r.body or ""
+            return text, code
+        end
+        local list, finalRef = M.resolve(body, entry.url, fetch)
+        if type(list) ~= "table" then return {} end
+        local headers = { ["Referer"] = type(finalRef) == "string" and finalRef or entry.url }
+        local out = {}
+        for _, u in ipairs(list) do
+            if type(u) == "string" and u ~= "" then
+                out[#out + 1] = { url = u, mime = "hls", headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

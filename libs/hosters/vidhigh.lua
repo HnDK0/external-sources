@@ -534,4 +534,49 @@ function M.parseResponse(body, headers, host)
     return out
 end
 
+-- Auto contract for autoresolve: refreshKeys (if needed) + tracking GET as
+-- first request; parseResponse decrypts. Only direct vidhigh hosts match;
+-- raw odvidhide redirect links need followRedirects probing and stay
+-- unresolved. finish receives body + response headers (4th arg), so both
+-- JSON body and 204 X-Tracking header answers work; the 204 path is UNVERIFIED live.
+local function hostOf(url)
+    return normalizedHost((url or ""):match("^https?://([^/?#]+)") or "")
+end
+
+M.autoHosts = { "vidhigh" }
+
+M.auto = {
+    match = function(url, host)
+        local h = (host or ""):lower()
+        if M.isVidhighHost(h) then return true end
+        return h:find("vidhigh", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        local host = hostOf(entry.url)
+        local slug = M.slugFromUrl(entry.url)
+        if host == "" or not slug then return nil end
+        pcall(M.refreshKeys, host, slug)
+        local url = M.trackingUrl(host, slug)
+        if not url then return nil end
+        return { url = url, headers = M.trackingHeaders(host, slug) }
+    end,
+    finish = function(body, entry, opts, headers)
+        local host = hostOf(entry.url)
+        local list = M.parseResponse(body, headers, host)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = {
+                    url = s.url,
+                    mime = s.mime or "hls",
+                    name = s.label,
+                    headers = s.headers or { ["Referer"] = "https://" .. host .. "/" },
+                }
+            end
+        end
+        return out
+    end,
+}
+
 return M

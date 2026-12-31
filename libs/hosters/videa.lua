@@ -154,4 +154,44 @@ function M.parse(req, resp)
     return out
 end
 
+-- Auto contract for autoresolve: embed GET, then XML GET in finish
+-- (second step cannot join the batch). UNVERIFIED live via autoresolve.
+M.autoHosts = { "videa.hu" }
+
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.auto = {
+    plan = function(entry, opts)
+        local headers = nil
+        if type(opts) == "table" and type(opts.referer) == "string" and opts.referer ~= "" then
+            headers = { ["Referer"] = opts.referer }
+        end
+        return { url = entry.url, headers = headers }
+    end,
+    finish = function(body, entry, opts)
+        local req = M.request(entry.url, body)
+        if type(req) ~= "table" then return {} end
+        local okGet, r = pcall(http_get, req.url, {
+            headers = { ["Referer"] = entry.url },
+            timeout = 10000,
+        })
+        if not okGet or type(r) ~= "table" or not r.success then return {} end
+        local list = M.parse(req, r)
+        if type(list) ~= "table" then return {} end
+        local headers = { ["Referer"] = "https://videa.hu/" }
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = autoMimeOf(s.url), name = s.name, headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

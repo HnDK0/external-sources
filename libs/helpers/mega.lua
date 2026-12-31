@@ -20,4 +20,20 @@ function M.streamUrl(link)
     return "mega://" .. handle .. "#" .. key
 end
 
+M.autoHosts = { "mega.nz", "mega.co.nz" }
+
+M.auto = {
+    finish = function(body, entry, opts)
+        -- Kuramanime embeds use mega.nz/embed/<handle>!<key> (no '#'); the
+        -- helper only understands the '#' form — normalize before calling it.
+        local url = type(entry.url) == "string" and entry.url or ""
+        url = url:gsub("mega%.co%.nz", "mega.nz")
+        local handle, key = url:match("mega%.nz/embed/([%w_-]+)!([%w_-]+)")
+        if handle then url = "https://mega.nz/embed/" .. handle .. "#" .. key end
+        local stream = M.streamUrl(url)
+        if type(stream) ~= "string" or stream == "" then return {} end
+        return { { url = stream, name = "MEGA" } }
+    end,
+}
+
 return M

@@ -98,4 +98,30 @@ function M.resolveDood(embedUrl, body)
     return url, "mp4", origin
 end
 
+-- Auto-resolution interface for autoresolve.
+M.autoHosts = { "dood", "playmogo", "dsvplay" }
+
+M.auto = {
+    match = function(url, host)
+        local h = (host or ""):lower()
+        return h:find("dood", 1, true) ~= nil
+            or h:find("playmogo", 1, true) ~= nil
+            or h:find("dsvplay", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        local referer = (type(opts) == "table" and type(opts.referer) == "string"
+            and opts.referer ~= "") and opts.referer or entry.url
+        return {
+            url = entry.url,
+            headers = { ["Referer"] = referer },
+        }
+    end,
+    finish = function(body, entry, opts)
+        local url, mime, origin = M.resolveDood(entry.url, body)
+        if type(url) ~= "string" or url == "" then return {} end
+        local ref = type(origin) == "string" and origin ~= "" and origin or entry.url
+        return { { url = url, mime = mime or "mp4", headers = { ["Referer"] = ref } } }
+    end,
+}
+
 return M

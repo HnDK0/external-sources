@@ -55,4 +55,46 @@ function M.parseSources(body)
     return out
 end
 
+-- Auto contract for autoresolve: host match comes from isLink/PATTERNS;
+-- embed GET, sources parse in parseSources(). UNVERIFIED live.
+-- Hints cover PATTERNS: v{a,i,e}d{b,p}[aoe]?m. -> v?db/v?dp prefixes,
+-- myvii?d. -> myvid/myviid, segavid., v[aei][aei]?dshar[er]?.
+M.autoHosts = {
+    "vadb", "vidb", "vedb", "vadp", "vidp", "vedp",
+    "myvid", "myviid", "segavid", "dshar",
+}
+
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.auto = {
+    match = function(url, host)
+        local yes, res = pcall(M.isLink, url)
+        return yes and res == true
+    end,
+    plan = function(entry, opts)
+        local headers = nil
+        if type(opts) == "table" and type(opts.referer) == "string" and opts.referer ~= "" then
+            headers = { ["Referer"] = opts.referer }
+        end
+        return { url = entry.url, headers = headers }
+    end,
+    finish = function(body, entry, opts)
+        local referer = (type(opts) == "table" and type(opts.referer) == "string"
+            and opts.referer ~= "") and opts.referer or entry.url
+        local headers = { ["Referer"] = referer }
+        local out = {}
+        for _, s in ipairs(M.parseSources(body) or {}) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = autoMimeOf(s.url), name = s.quality, headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

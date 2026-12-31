@@ -195,11 +195,12 @@ end
 function M.extractSources(embedUrl, body)
     if type(body) ~= "string" or body == "" then return nil, "no embed body" end
     body = hop(body, embedUrl, BROWSER_UA)
-    body = passAltcha(embedUrl, body)
+    local altcha
+    body, altcha = passAltcha(embedUrl, body)
     local enc = payloadEncode(body)
-    if not enc then return nil, "no player payload on the mirror" end
+    if not enc then return nil, "no player payload on the mirror", altcha end
     local ok, data = pcall(voeDecode, enc)
-    if not ok or type(data) ~= "table" then return nil, "payload not decrypted" end
+    if not ok or type(data) ~= "table" then return nil, "payload not decrypted", altcha end
     local subs = captionsOf(data)
     local out = {}
     local src = data.source
@@ -210,8 +211,47 @@ function M.extractSources(embedUrl, body)
     if type(mp4) == "string" and mp4 ~= "" then
         out[#out + 1] = { url = mp4, subtitles = subs, direct = true }
     end
-    if #out == 0 then return nil, "no source/direct_access_url in payload" end
-    return out
+    if #out == 0 then return nil, "no source/direct_access_url in payload", altcha end
+    return out, nil, altcha
 end
+
+-- Auto contract for autoresolve: embed GET, hop/ALTCHA/payload decode
+-- in extractSources(). UNVERIFIED live via autoresolve.
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.autoHosts = { "voe.", "//voe" }
+
+M.auto = {
+    match = function(url, host)
+        local h = (host or ""):lower()
+        return h == "voe" or h:find("voe.", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local list, err, altcha = M.extractSources(entry.url, body)
+        if type(list) ~= "table" then return {} end
+        -- ALTCHA CDN rejects any Referer (HTTP 400); plain mirrors need the embed.
+        local headers = not altcha and { ["Referer"] = entry.url } or nil
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = {
+                    url = s.url,
+                    mime = autoMimeOf(s.url) or (s.direct and "mp4" or "hls"),
+                    name = s.direct and "MP4" or nil,
+                    headers = headers,
+                }
+            end
+        end
+        return out
+    end,
+}
 
 return M

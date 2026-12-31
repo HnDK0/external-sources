@@ -337,4 +337,24 @@ function M.extractBysekoze(embedUrl)
     return url, mime, origin
 end
 
+-- Hosts: bysekoze and bysezejataos (filemoon-clone family). UNVERIFIED live.
+M.autoHosts = { "bysekoze", "bysezejataos" }
+
+M.auto = {
+    match = function(url, host)
+        local low = (url or ""):lower()
+        return low:find("bysekoze", 1, true) ~= nil
+            or low:find("bysezejataos", 1, true) ~= nil
+    end,
+    finish = function(body, entry, opts)
+        local url, mime, ref = M.extractBysekoze(entry.url)
+        if type(url) ~= "string" or url == "" then return {} end
+        local src = { url = url, mime = mime or "hls" }
+        if type(ref) == "string" and ref ~= "" then
+            src.headers = { ["Referer"] = ref }
+        end
+        return { src }
+    end,
+}
+
 return M

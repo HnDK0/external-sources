@@ -52,4 +52,41 @@ function M.resolve(embedUrl)
     return nil, "decoded link is not URL or JSON"
 end
 
+-- Auto contract for autoresolve: pure decode (no HTTP).
+-- Matches yoredesu.blogspot.com and blogspot.com?link=... (not gdrive).
+-- UNVERIFIED live via autoresolve.
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.autoHosts = { "yoredesu", "blogspot.com" }
+
+M.auto = {
+    match = function(url, host)
+        local low = (url or ""):lower()
+        local h = (host or ""):lower()
+        if low:find("yoredesu", 1, true) then return true end
+        if h == "blogspot.com" or h:sub(-13) == ".blogspot.com" then
+            if low:find("[?&]link=") and not low:find("[?&]provider=gdrive") then
+                return true
+            end
+        end
+        return false
+    end,
+    finish = function(body, entry, opts)
+        local list = M.resolve(entry.url)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = autoMimeOf(s.url), name = s.label }
+            end
+        end
+        return out
+    end,
+}
+
 return M

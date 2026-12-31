@@ -44,4 +44,26 @@ function M.resolve(link)
     return out
 end
 
+-- Auto contract for autoresolve: player JSON HTTP lives in resolve().
+-- UNVERIFIED live via autoresolve.
+M.autoHosts = { "vidyard" }
+
+M.auto = {
+    finish = function(body, entry, opts)
+        local list = M.resolve(entry.url)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                local src = { url = s.url, name = s.quality, mime = "hls" }
+                if type(s.referer) == "string" and s.referer ~= "" then
+                    src.headers = { ["Referer"] = s.referer }
+                end
+                out[#out + 1] = src
+            end
+        end
+        return out
+    end,
+}
+
 return M

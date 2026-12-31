@@ -9,6 +9,14 @@ sources:
     language: "id"
     content_type: "video"
     requires: ["urls", "okru", "dailymotion", "dood", "dtube", "mirrors", "catalog"]
+  - id: "animasu"
+    name: "Animasu"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/animasu.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/animasu.png"
+    language: "id"
+    content_type: "video"
+    requires: ["urls", "fetch", "mirrors", "autoresolve"]
   - id: "animexin"
     name: "Animexin"
     version: "1.1.0"
@@ -71,6 +79,14 @@ sources:
     language: "id"
     content_type: "manga"
     requires: ["catalog"]
+  - id: "kuramanime"
+    name: "Kuramanime"
+    version: "1.0.0"
+    url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/kuramanime.lua"
+    icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/kuramanime.png"
+    language: "id"
+    content_type: "video"
+    requires: ["urls", "fetch", "autoresolve"]
   - id: "meionovels"
     name: "MeioNovels"
     version: "1.1.3"
@@ -96,12 +112,12 @@ sources:
     requires: ["urls", "blogger", "yoredesu", "desustream", "abyssplayer", "vidhigh", "filedon", "playernontonku", "uqload", "mega", "pixeldrain", "dood", "megaplay", "mediadelivery", "rpmvip"]
   - id: "nontonanimeid_boats"
     name: "NontonAnimeID.boats"
-    version: "1.0.0"
+    version: "1.0.1"
     url: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/id/nontonanimeid_boats.lua"
     icon: "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/nontonanimeid_boats.png"
     language: "id"
     content_type: "video"
-    requires: ["urls", "okru", "rpmvip"]
+    requires: ["urls", "autoresolve"]
   - id: "voratoon"
     name: "VoraToon"
     version: "1.0.2"

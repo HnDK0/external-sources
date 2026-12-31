@@ -50,4 +50,41 @@ function M.resolveJson(body)
     return nil, err
 end
 
+-- Auto contract for autoresolve: resolve API GET first, JSON parse.
+-- kurama.rpmvip.com is the public RPM player handled by rpmpub.
+M.autoHosts = { "rpmvip", "embedseek" }
+
+M.auto = {
+    match = function(url, host)
+        local low = (url or ""):lower()
+        if low:find("kurama.rpmvip.com", 1, true) then return false end
+        return low:find("rpmvip", 1, true) ~= nil
+            or low:find("embedseek", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        local host, hash = M.parseEmbedUrl(entry.url)
+        if not host or not hash then return nil end
+        return {
+            url = M.apiUrl(host, hash),
+            headers = M.requestHeaders(host),
+        }
+    end,
+    finish = function(body, entry, opts)
+        local url, err = M.resolveJson(body)
+        if not url then
+            if type(log_error) == "function" then
+                log_error("rpmvip: " .. tostring(err) .. " — " .. tostring(entry.url))
+            end
+            return {}
+        end
+        local host = (entry.url:match("^https?://([^/?#]+)") or ""):lower():gsub(":%d+$", "")
+        local low = url:lower()
+        return { {
+            url = url,
+            mime = low:find(".m3u8", 1, true) and "hls" or "mp4",
+            headers = { ["Referer"] = "https://" .. host .. "/" },
+        } }
+    end,
+}
+
 return M

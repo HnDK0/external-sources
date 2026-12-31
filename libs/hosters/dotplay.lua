@@ -42,4 +42,28 @@ function M.resolve(link)
     return { { url = raw } }
 end
 
+local function mimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.autoHosts = { "dotplay.net" }
+
+M.auto = {
+    finish = function(body, entry, opts)
+        local list = M.resolve(entry.url)
+        if type(list) ~= "table" then return {} end
+        local headers = { ["Referer"] = entry.url }
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = mimeOf(s.url), headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

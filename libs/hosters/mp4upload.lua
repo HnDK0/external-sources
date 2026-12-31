@@ -25,4 +25,28 @@ function M.extractMp4upload(both)
     return nil
 end
 
+-- Auto contract for autoresolve: embed GET, player.src parse.
+-- UNVERIFIED live via autoresolve.
+M.autoHosts = { "mp4upload" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local both = body
+        local okUrls, urls = pcall(require_lib, "urls")
+        if okUrls and type(urls) == "table" and type(urls.unescapeSlashes) == "function" then
+            both = urls.unescapeSlashes(body)
+        end
+        local url, mime, ref = M.extractMp4upload(both)
+        if type(url) ~= "string" or url == "" then return {} end
+        local src = { url = url, mime = mime or "mp4" }
+        if type(ref) == "string" and ref ~= "" then
+            src.headers = { ["Referer"] = ref }
+        end
+        return { src }
+    end,
+}
+
 return M

@@ -47,4 +47,33 @@ function M.resolve(body, link)
     return out
 end
 
+-- Auto contract for autoresolve: embed GET, redirect hop + parse in resolve().
+-- UNVERIFIED live (the lib itself is unverified).
+M.autoHosts = { "vidmoly" }
+
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local list = M.resolve(body, entry.url)
+        if type(list) ~= "table" then return {} end
+        local headers = { ["Referer"] = entry.url }
+        local out = {}
+        for _, u in ipairs(list) do
+            if type(u) == "string" and u ~= "" then
+                out[#out + 1] = { url = u, mime = autoMimeOf(u), headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

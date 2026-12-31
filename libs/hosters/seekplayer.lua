@@ -120,4 +120,46 @@ function M.decode(payload, origin)
     return out
 end
 
+-- Auto contract for autoresolve: build /api/v1/video GET first, then AES
+-- decode in decode(). Only seekplayer hosts match here; streamwish is
+-- claimed by hgcloud per the hgcloud host-family hint.
+-- UNVERIFIED live via autoresolve.
+local function parts(url)
+    local origin = (url or ""):match("^(https?://[^/]+)")
+    local path = (url or ""):match("^https?://[^/]+/([^?#]*)")
+    local id = path and path:match("^([^&]+)")
+    local host = (url or ""):match("^https?://([^/]+)") or ""
+    host = host:gsub("^www%.", ""):gsub(":%d+$", "")
+    return origin, id, host
+end
+
+M.autoHosts = { "seekplayer" }
+
+M.auto = {
+    match = function(url, host)
+        return (url or ""):lower():find("seekplayer", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        local origin, id, host = parts(entry.url)
+        if not origin or not id or #id <= 1 or host == "" then return nil end
+        return {
+            url = origin .. "/api/v1/video?id=" .. id .. "&w=1920&h=1080&r=" .. host,
+            headers = { ["Referer"] = origin .. "/" },
+        }
+    end,
+    finish = function(body, entry, opts)
+        local origin = parts(entry.url)
+        local list = M.decode(body, origin)
+        if type(list) ~= "table" then return {} end
+        local headers = origin and { ["Referer"] = origin .. "/" } or nil
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = s.mime or "hls", headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

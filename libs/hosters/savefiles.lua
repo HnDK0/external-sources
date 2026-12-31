@@ -32,4 +32,20 @@ function M.extractSavefiles(embedUrl)
     return u, "hls", "https://savefiles.com/"
 end
 
+-- Auto contract for autoresolve: POST /dl lives in the lib.
+-- UNVERIFIED live via autoresolve.
+M.autoHosts = { "savefiles" }
+
+M.auto = {
+    finish = function(body, entry, opts)
+        local url, mime, ref = M.extractSavefiles(entry.url)
+        if type(url) ~= "string" or url == "" then return {} end
+        local src = { url = url, mime = mime or "hls" }
+        if type(ref) == "string" and ref ~= "" then
+            src.headers = { ["Referer"] = ref }
+        end
+        return { src }
+    end,
+}
+
 return M

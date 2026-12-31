@@ -116,4 +116,25 @@ function M.resolve(iframeUrl, dubbing, page)
     return out
 end
 
+M.autoHosts = { "kodik" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local dubbing = type(entry.label) == "string" and entry.label or ""
+        local page = { success = type(body) == "string", body = body, code = 200 }
+        local list = M.resolve(entry.url, dubbing, page)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, name = s.quality }
+            end
+        end
+        return out
+    end,
+}
+
 return M

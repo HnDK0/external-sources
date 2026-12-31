@@ -27,4 +27,28 @@ function M.resolve(body)
     return out
 end
 
+-- Auto contract for autoresolve: embed GET (rumble.com Referer).
+-- UNVERIFIED live via autoresolve.
+M.autoHosts = { "rumble" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return {
+            url = entry.url,
+            headers = { ["Referer"] = "https://rumble.com/" },
+        }
+    end,
+    finish = function(body, entry, opts)
+        local list = M.resolve(body)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = s.mime }
+            end
+        end
+        return out
+    end,
+}
+
 return M

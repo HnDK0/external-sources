@@ -59,4 +59,25 @@ function M.resolve(body, embedUrl)
     return out
 end
 
+M.autoHosts = { "mediadelivery" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local headers = nil
+        if type(opts) == "table" and type(opts.referer) == "string" and opts.referer ~= "" then
+            headers = { ["Referer"] = opts.referer }
+        end
+        local out = {}
+        for _, s in ipairs(M.resolve(body, entry.url) or {}) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = s.mime, name = s.label, headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

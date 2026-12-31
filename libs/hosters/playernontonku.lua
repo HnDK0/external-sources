@@ -87,4 +87,27 @@ function M.resolve(body, embedUrl)
     return out
 end
 
+-- Auto contract for autoresolve: embed GET + packed JS parse.
+-- UNVERIFIED live via autoresolve.
+M.autoHosts = { "playernontonku" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local list = M.resolve(body, entry.url)
+        if type(list) ~= "table" then return {} end
+        local origin = (entry.url or ""):match("^(https?://[^/]+)")
+        local headers = origin and { ["Referer"] = origin .. "/" } or nil
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = s.mime or "hls", name = s.label, headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

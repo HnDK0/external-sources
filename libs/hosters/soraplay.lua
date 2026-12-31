@@ -48,4 +48,49 @@ function M.parseSources(body)
     return out
 end
 
+-- Auto contract for autoresolve: embed GET with yonaplay Referer.
+-- Multi links (go_to_player) need recursive host dispatch in the plugin and
+-- stay unresolved here. UNVERIFIED live via autoresolve.
+local YONA_REFERER = "https://yonaplay.org/"
+
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.autoHosts = { "soraplay", "yonaplay" }
+
+M.auto = {
+    match = function(url, host)
+        if M.isMulti(url) then return false end
+        local low = (url or ""):lower()
+        return low:find("soraplay", 1, true) ~= nil
+            or low:find("yonaplay", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        return {
+            url = entry.url,
+            headers = { ["Referer"] = YONA_REFERER },
+        }
+    end,
+    finish = function(body, entry, opts)
+        if M.isMulti(entry.url) then return {} end
+        local headers = { ["Referer"] = YONA_REFERER }
+        local out = {}
+        for _, s in ipairs(M.parseSources(body)) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = {
+                    url = s.url,
+                    mime = autoMimeOf(s.url),
+                    name = "Soraplay: " .. tostring(s.label or ""),
+                    headers = headers,
+                }
+            end
+        end
+        return out
+    end,
+}
+
 return M

@@ -12,13 +12,13 @@
 -- kotakajax → POST player_ajax → iframe s1/s2.kotakanimeid.link/video-embed.
 -- Embed-страницы требуют Referer сайта (иначе Turnstile-заглушка); в них
 -- XOR+base64 скрипт → __activeSources / cfg.sources с полем file.
--- Streamku (d/k-embed → rpmvip) резолвится через либу rpmvip; ok.ru — okru.
+-- Streamku (d/k-embed → rpmvip), ok.ru и gdriveplayer резолвятся через autoresolve.
 --
 -- Разведка и проверка — 2026-12-28 (фикстуры в отчёте задачи).
 
 id           = "nontonanimeid_boats"
 name         = "NontonAnimeID.boats"
-version      = "1.0.0"
+version      = "1.0.1"
 baseUrl      = "https://s13.nontonanimeid.boats/"
 local SITE   = "https://s13.nontonanimeid.boats"
 language     = "id"
@@ -27,7 +27,6 @@ icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/he
 
 local BATCH_TIMEOUT = 12000
 local EMBED_REFERER = SITE .. "/"
-local OKRU_REFERER = "https://ok.ru/"
 
 -- ============ Guard: engine-API + общие либы (новые сборки NoveLA) ============
 local libErr = nil
@@ -41,8 +40,7 @@ local function tryLib(name)
 end
 
 local URLS = tryLib("urls")
-local OKRU = tryLib("okru")
-local RPMVIP = tryLib("rpmvip")
+local AUTO = tryLib("autoresolve")
 
 local function ensureEngine()
     local missing = {}
@@ -61,7 +59,7 @@ local function ensureEngine()
             "This plugin needs shared libraries (require_lib). Update the app to the latest version.")
         error("A newer version of the app is required: require_lib", 0)
     end
-    if not URLS or not OKRU or not RPMVIP then
+    if not URLS or not AUTO then
         show_error("Libraries not loaded",
             "Open the extensions screen and tap update, then restart the app. " .. (libErr or ""))
         error("Shared libraries not loaded", 0)
@@ -759,24 +757,6 @@ end
 
 -- ============ Потоки эпизода ============
 
-local function isOkRu(url)
-    local host = URLS.hostOf(url)
-    return host == "ok.ru" or host:sub(-6) == ".ok.ru"
-end
-
-local function streamMime(file, typeField)
-    if type(file) ~= "string" then return nil end
-    local low = file:lower()
-    if low:find("%.m3u8") then return "hls" end
-    if type(typeField) == "string" then
-        local tl = typeField:lower()
-        if tl:find("mpegurl", 1, true) then return "hls" end
-        if tl:find("mp4", 1, true) then return "mp4" end
-    end
-    if low:find("/go/dl/", 1, true) then return "mp4" end
-    return nil
-end
-
 function getVideoList(episodeUrl)
     ensureEngine()
     local r = http_get(episodeUrl, { timeout = 15000 })
@@ -868,9 +848,7 @@ function getVideoList(episodeUrl)
     local responses = http_get_batch(requests, { timeout = BATCH_TIMEOUT, headers = { ["Referer"] = EMBED_REFERER } })
     if type(responses) ~= "table" then return {} end
 
-    local sources, seenSource = {}, {}
-    local okruJobs, seenOkru = {}, {}
-    local rpmJobs, seenRpm = {}, {}
+    local entries, seenEntry = {}, {}
     for i, job in ipairs(jobs) do
         local res = responses[i]
         if type(res) == "table" and res.success and type(res.body) == "string" then
@@ -880,35 +858,19 @@ function getVideoList(episodeUrl)
             end
             for _, src in ipairs(list) do
                 local file = type(src.file) == "string" and URLS.unescapeSlashes(src.file) or ""
-                if file:find("^https?://") then
-                    if isOkRu(file) then
-                        -- Страница ok.ru — не медиа: резолвим её через либу okru.
-                        if not seenOkru[file] then
-                            seenOkru[file] = true
-                            okruJobs[#okruJobs + 1] = { url = file, label = job.label }
-                        end
-                    elseif URLS.hostOf(file):find("rpmvip", 1, true) then
-                        -- RPM v5 (Streamku): страница-плеер, API резолв в конце.
-                        if not seenRpm[file] then
-                            seenRpm[file] = true
-                            rpmJobs[#rpmJobs + 1] = { url = file, label = job.label }
-                        end
-                    elseif not seenSource[file] then
-                        seenSource[file] = true
-                        local quality = job.label or ""
-                        if type(src.label) == "string" and src.label ~= ""
-                            and src.label:upper() ~= "AUTO" and src.label ~= quality then
-                            quality = quality ~= "" and (quality .. " · " .. src.label) or src.label
-                        end
-                        local source = {
-                            url     = file,
-                            quality = quality ~= "" and quality or "Stream",
-                            headers = { ["Referer"] = EMBED_REFERER },
-                        }
-                        local mime = streamMime(file, src.type)
-                        if mime then source.mime = mime end
-                        sources[#sources + 1] = source
+                if file:find("^https?://") and not seenEntry[file] then
+                    seenEntry[file] = true
+                    local fileType = type(src.type) == "string" and src.type ~= "" and src.type or nil
+                    if not fileType and file:lower():find("/go/dl/", 1, true) then
+                        -- Old player path: extension-less /go/dl/ links were mp4.
+                        fileType = "video/mp4"
                     end
+                    entries[#entries + 1] = {
+                        url         = file,
+                        label       = job.label,
+                        sourceLabel = src.label,
+                        type        = fileType,
+                    }
                 end
             end
         else
@@ -916,99 +878,21 @@ function getVideoList(episodeUrl)
             log_error("NontonAnimeID: embed request failed (HTTP " .. tostring(code) .. ") " .. job.embed)
         end
     end
+    if #entries == 0 then return {} end
 
-    if #okruJobs > 0 then
-        local okruRequests = {}
-        for i, job in ipairs(okruJobs) do
-            okruRequests[i] = {
-                url = job.url,
-                timeout = BATCH_TIMEOUT,
-                headers = { ["Referer"] = OKRU_REFERER },
+    local sources, unresolved = AUTO.resolveAll(entries, {
+        referer = EMBED_REFERER,
+        timeout = BATCH_TIMEOUT,
+    })
+    if type(sources) ~= "table" then sources = {} end
+    if type(unresolved) == "table" then
+        for _, item in ipairs(unresolved) do
+            local label = type(item.label) == "string" and item.label ~= "" and item.label or "Embed"
+            sources[#sources + 1] = {
+                url     = item.url,
+                quality = label,
+                mime    = "embed",
             }
-        end
-        local okruResponses = http_get_batch(okruRequests, {
-            timeout = BATCH_TIMEOUT,
-            headers = { ["Referer"] = OKRU_REFERER },
-        })
-        if type(okruResponses) ~= "table" then okruResponses = {} end
-        for i, job in ipairs(okruJobs) do
-            local res = okruResponses[i]
-            if type(res) == "table" and res.success and type(res.body) == "string" then
-                local list = OKRU.resolveOkRu(res.body)
-                if type(list) ~= "table" or #list == 0 then
-                    log_error("NontonAnimeID: okru: no streams in " .. job.url)
-                else
-                    for _, src in ipairs(list) do
-                        local file = type(src.url) == "string" and URLS.unescapeSlashes(src.url) or ""
-                        if file:find("^https?://") and not seenSource[file] then
-                            seenSource[file] = true
-                            local quality = job.label or ""
-                            if type(src.name) == "string" and src.name ~= "" then
-                                quality = quality ~= "" and (quality .. " · " .. src.name) or src.name
-                            end
-                            local source = {
-                                url     = file,
-                                quality = quality ~= "" and quality or "Stream",
-                            }
-                            if type(src.mime) == "string" and src.mime ~= "" then
-                                source.mime = src.mime
-                            end
-                            local referer = type(src.referer) == "string" and src.referer ~= ""
-                                and src.referer or OKRU_REFERER
-                            source.headers = { ["Referer"] = referer }
-                            sources[#sources + 1] = source
-                        end
-                    end
-                end
-            else
-                local code = type(res) == "table" and res.code or "?"
-                log_error("NontonAnimeID: okru request failed (HTTP " .. tostring(code) .. ") " .. job.url)
-            end
-        end
-    end
-
-    if #rpmJobs > 0 then
-        local rpmRequests, rpmMetas = {}, {}
-        for _, job in ipairs(rpmJobs) do
-            local host, hash = RPMVIP.parseEmbedUrl(job.url)
-            if host and hash then
-                rpmRequests[#rpmRequests + 1] = {
-                    url = RPMVIP.apiUrl(host, hash),
-                    timeout = BATCH_TIMEOUT,
-                    headers = RPMVIP.requestHeaders(host),
-                }
-                rpmMetas[#rpmMetas + 1] = { job = job, host = host }
-            else
-                log_error("NontonAnimeID: rpmvip: cannot parse embed URL " .. job.url)
-            end
-        end
-        local rpmResponses = {}
-        if #rpmRequests > 0 then
-            local batch = http_get_batch(rpmRequests, { timeout = BATCH_TIMEOUT })
-            if type(batch) == "table" then rpmResponses = batch end
-        end
-        for i, meta in ipairs(rpmMetas) do
-            local job = meta.job
-            local res = rpmResponses[i]
-            if type(res) == "table" and res.success and type(res.body) == "string" then
-                local url, err = RPMVIP.resolveJson(res.body)
-                if url and not seenSource[url] then
-                    seenSource[url] = true
-                    local low = url:lower()
-                    local source = {
-                        url     = url,
-                        quality = (type(job.label) == "string" and job.label ~= "" and job.label) or "Stream",
-                        headers = { ["Referer"] = "https://" .. meta.host .. "/" },
-                        mime    = low:find("%.m3u8") and "hls" or "mp4",
-                    }
-                    sources[#sources + 1] = source
-                elseif not url then
-                    log_error("NontonAnimeID: rpmvip: " .. tostring(err) .. " — " .. job.url)
-                end
-            else
-                local code = type(res) == "table" and res.code or "?"
-                log_error("NontonAnimeID: rpmvip request failed (HTTP " .. tostring(code) .. ") " .. job.url)
-            end
         end
     end
     return sources

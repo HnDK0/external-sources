@@ -72,4 +72,48 @@ function M.resolveOkRu(body)
     return out
 end
 
+-- Auto contract for autoresolve: player page GET (ok.ru Referer),
+-- data-options parse in resolveOkRu.
+M.autoHosts = { "ok.ru" }
+
+local function autoUnescapeSlashes(s)
+    local ok, urls = pcall(require_lib, "urls")
+    if ok and type(urls) == "table" and type(urls.unescapeSlashes) == "function" then
+        return urls.unescapeSlashes(s)
+    end
+    return (s:gsub("\\/", "/")):gsub("\\u0026", "&")
+end
+
+M.auto = {
+    match = function(url, host)
+        local h = (host or ""):lower()
+        return h == "ok.ru" or h:sub(-6) == ".ok.ru"
+    end,
+    plan = function(entry, opts)
+        return {
+            url = entry.url,
+            headers = { ["Referer"] = OKRU_REFERER },
+        }
+    end,
+    finish = function(body, entry, opts)
+        local out = {}
+        for _, s in ipairs(M.resolveOkRu(body) or {}) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                local u = autoUnescapeSlashes(s.url)
+                if u:find("^https?://") then
+                    local referer = type(s.referer) == "string" and s.referer ~= ""
+                        and s.referer or OKRU_REFERER
+                    out[#out + 1] = {
+                        url = u,
+                        mime = s.mime,
+                        name = s.name,
+                        headers = { ["Referer"] = referer },
+                    }
+                end
+            end
+        end
+        return out
+    end,
+}
+
 return M

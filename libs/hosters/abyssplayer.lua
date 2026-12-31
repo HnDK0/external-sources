@@ -3,14 +3,16 @@
 --      (base64) -> JSON { slug, md5_id, user_id, media(byte string) }.
 --      Decrypt media: AES-256-CTR, key = hex(md5("user_id:slug:md5_id"))
 --      (32 ASCII bytes), IV = first 16 ASCII chars of that hex.
---      Decrypted JSON has mp4.sources/fristDatas; SW streams chunks, so a
---      single playable URL exists only if sources[].file/url (or hls URL)
---      is present. Otherwise resolve() returns nil + reason (plugin logs
+--      Decrypted JSON has mp4.sources/fristDatas. Live 2026-12-31: a source
+--      may carry the CDN origin in url (or file) plus the file path in
+--      sources[].path — the origin alone answers 404, so path is joined
+--      onto the base (url or file); a path-less source keeps its url/file
+--      as before. Otherwise resolve() returns nil + reason (plugin logs
 --      skip; no embed fallback — player top-redirects to abyss.to).
 -- Loaded via require_lib("abyssplayer"); uses engine base64_decode_bytes,
 -- md5, aes_ctr, json_parse.
 -- =====================================================================
-local version = "1.0.0"
+local version = "1.0.1"
 
 local M = {}
 
@@ -79,11 +81,24 @@ local function collectNode(node, out, seen, label, defaultMime)
         return
     end
     if type(node) ~= "table" then return end
-    if type(node.file) == "string" then
-        addSource(out, seen, node.file, type(node.label) == "string" and node.label or label, defaultMime)
-    end
-    if type(node.url) == "string" then
-        addSource(out, seen, node.url, type(node.label) == "string" and node.label or label, defaultMime)
+    local nodeLabel = type(node.label) == "string" and node.label or label
+    local path = type(node.path) == "string" and node.path or ""
+    if path ~= "" then
+        local base = type(node.url) == "string" and node.url or nil
+        if type(base) ~= "string" or base == "" then
+            base = type(node.file) == "string" and node.file or nil
+        end
+        if type(base) == "string" and base ~= "" then
+            local joined = base:gsub("/+$", "") .. "/" .. path:gsub("^/+", "")
+            addSource(out, seen, joined, nodeLabel, defaultMime)
+        end
+    else
+        if type(node.file) == "string" then
+            addSource(out, seen, node.file, nodeLabel, defaultMime)
+        end
+        if type(node.url) == "string" then
+            addSource(out, seen, node.url, nodeLabel, defaultMime)
+        end
     end
     if type(node.sources) == "table" then
         for _, child in ipairs(node.sources) do
@@ -131,5 +146,40 @@ function M.resolve(body)
     end
     return out
 end
+
+-- Auto-resolution interface for autoresolve: CDN URL answers 206 Range only
+-- with the player's Referer/Origin; a path-less URL stays unresolved.
+local STREAM_HEADERS = {
+    ["Referer"] = "https://player.abyssplayer.com/",
+    ["Origin"]  = "https://player.abyssplayer.com",
+}
+
+local function hasPath(url)
+    return type(url) == "string" and url:find("^https?://[^/]+/[^/]") ~= nil
+end
+
+M.autoHosts = { "abyssplayer" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local list = M.resolve(body)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and hasPath(s.url) then
+                out[#out + 1] = {
+                    url = s.url,
+                    mime = s.mime,
+                    name = s.label,
+                    headers = STREAM_HEADERS,
+                }
+            end
+        end
+        return out
+    end,
+}
 
 return M

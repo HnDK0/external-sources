@@ -78,4 +78,21 @@ function M.resolveDailymotion(link)
     return r.success and M.parseMetadata(r.body) or {}
 end
 
+M.autoHosts = { "dailymotion" }
+
+M.auto = {
+    finish = function(body, entry, opts)
+        local list = M.resolveDailymotion(entry.url)
+        if type(list) ~= "table" then return {} end
+        local headers = { ["Referer"] = "https://www.dailymotion.com/" }
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = s.mime or "hls", headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

@@ -14,4 +14,29 @@ function M.extractMixdrop(both, embedUrl)
     return nil
 end
 
+M.autoHosts = { "mixdrop", "mxdrop" }
+
+M.auto = {
+    match = function(url, host)
+        local h = (host or ""):lower()
+        return h:find("mixdrop", 1, true) ~= nil or h:find("mxdrop", 1, true) ~= nil
+    end,
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local both = body
+        if type(urls) == "table" and type(urls.unescapeSlashes) == "function" then
+            both = urls.unescapeSlashes(body)
+        end
+        local url, mime, origin = M.extractMixdrop(both, entry.url)
+        if type(url) ~= "string" or url == "" then return {} end
+        local src = { url = url, mime = mime or "mp4" }
+        if type(origin) == "string" and origin ~= "" then
+            src.headers = { ["Referer"] = origin }
+        end
+        return { src }
+    end,
+}
+
 return M

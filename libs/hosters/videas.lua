@@ -25,4 +25,35 @@ function M.parse(body)
     return out
 end
 
+-- Auto contract for autoresolve: embed GET, preload/JSON parse in parse().
+-- UNVERIFIED live via autoresolve.
+M.autoHosts = { "videas.fr" }
+
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.auto = {
+    plan = function(entry, opts)
+        local headers = nil
+        if type(opts) == "table" and type(opts.referer) == "string" and opts.referer ~= "" then
+            headers = { ["Referer"] = opts.referer }
+        end
+        return { url = entry.url, headers = headers }
+    end,
+    finish = function(body, entry, opts)
+        local headers = { ["Referer"] = entry.url }
+        local out = {}
+        for _, u in ipairs(M.parse(body)) do
+            if type(u) == "string" and u ~= "" then
+                out[#out + 1] = { url = u, mime = autoMimeOf(u), headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

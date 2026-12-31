@@ -168,4 +168,30 @@ function M.resolveJson(body, host)
     }
 end
 
+M.autoHosts = { "megaplay" }
+
+M.auto = {
+    plan = function(entry, opts)
+        local host, id, typ = M.parseUrl(entry.url)
+        if not host or not id or not typ then return nil end
+        return {
+            url = M.apiUrl(host, id, typ),
+            headers = M.requestHeaders(entry.url),
+        }
+    end,
+    finish = function(body, entry, opts)
+        local host = (entry.url or ""):match("^https?://([^/?#]+)") or ""
+        host = host:lower():gsub(":%d+$", "")
+        local list = M.resolveJson(body, host)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = s.mime or "hls", headers = s.headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

@@ -223,4 +223,27 @@ function M.resolve(iframeUrl, dubbing, page, opts)
     return out
 end
 
+-- Note: alloha uses per-site partner domains; only URLs containing "alloha"
+-- match here (other partner domains need a match extension) — UNVERIFIED.
+M.autoHosts = { "alloha" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local dubbing = type(entry.label) == "string" and entry.label or ""
+        local page = { success = type(body) == "string", body = body, code = 200 }
+        local list = M.resolve(entry.url, dubbing, page, opts)
+        if type(list) ~= "table" then return {} end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, name = s.quality, headers = s.headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

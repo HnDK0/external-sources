@@ -85,4 +85,34 @@ function M.resolve(body, link)
     return out
 end
 
+-- Auto contract for autoresolve: embed GET, Inertia partial in resolve().
+-- Only direct media entries are returned; mirror-player entries need recursive
+-- dispatch in the plugin and stay unresolved here. UNVERIFIED live (lib too).
+M.autoHosts = { "share4max" }
+
+local function autoMimeOf(u)
+    local path = ((u or ""):match("^[^?#]+") or ""):lower()
+    if path:find("%.m3u8$") then return "hls" end
+    if path:find("%.mp4$") then return "mp4" end
+    return nil
+end
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local list = M.resolve(body, entry.url)
+        if type(list) ~= "table" then return {} end
+        local headers = { ["Referer"] = entry.url }
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" and s.direct then
+                out[#out + 1] = { url = s.url, name = s.quality, mime = autoMimeOf(s.url), headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

@@ -54,4 +54,32 @@ function M.resolve(embedBody, embedLink, fallbackQuality)
     return M.parseMeta(r.body, fallbackQuality)
 end
 
+M.autoHosts = { "mail.ru" }
+
+M.auto = {
+    match = function(url, host)
+        local h = (host or ""):lower()
+        return h == "mail.ru" or h:sub(-8) == ".mail.ru"
+    end,
+    plan = function(entry, opts)
+        return {
+            url = entry.url,
+            headers = { ["Referer"] = "https://my.mail.ru/" },
+        }
+    end,
+    finish = function(body, entry, opts)
+        local label = type(entry.label) == "string" and entry.label or ""
+        local list = M.resolve(body, entry.url, "Mail.ru · " .. label)
+        if type(list) ~= "table" then return {} end
+        local headers = { ["Referer"] = entry.url }
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, name = s.quality, headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

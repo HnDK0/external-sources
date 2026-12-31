@@ -56,4 +56,25 @@ function M.embedSource(embedUrl, referer)
     }
 end
 
+M.autoHosts = { "desustream" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return { url = entry.url }
+    end,
+    finish = function(body, entry, opts)
+        local headers = nil
+        if type(opts) == "table" and type(opts.referer) == "string" and opts.referer ~= "" then
+            headers = { ["Referer"] = opts.referer }
+        end
+        local out = {}
+        for _, s in ipairs(M.resolve(body) or {}) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = { url = s.url, mime = s.mime, headers = headers }
+            end
+        end
+        return out
+    end,
+}
+
 return M

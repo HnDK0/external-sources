@@ -62,4 +62,51 @@ function M.decode(body, origin)
     return { { url = hls, mime = "hls" } }
 end
 
+-- Auto-resolution interface for autoresolve: JSON-escaped \/ in the inline
+-- script is normalised before decode; GDrive Referer is kept on GET and
+-- sources.
+local GDRIVE_HOST = "https://gdriveplayer.to"
+
+local function autoUnescapeSlashes(s)
+    return (s:gsub("\\/", "/")):gsub("\\u0026", "&")
+end
+
+local function autoOrigin(url)
+    return (type(url) == "string" and url:match("^(https?://[^/]+)")) or GDRIVE_HOST
+end
+
+M.autoHosts = { "gdriveplayer" }
+
+M.auto = {
+    plan = function(entry, opts)
+        return {
+            url = entry.url,
+            headers = { ["Referer"] = autoOrigin(entry.url) .. "/" },
+        }
+    end,
+    finish = function(body, entry, opts)
+        local origin = autoOrigin(entry.url)
+        local list, err = M.decode((body or ""):gsub("\\/", "/"), origin)
+        if type(list) ~= "table" then
+            if type(log_error) == "function" then
+                log_error("autoresolve: gdriveplayer: " .. tostring(err)
+                    .. " — " .. tostring(entry.url))
+            end
+            return {}
+        end
+        local out = {}
+        for _, s in ipairs(list) do
+            if type(s) == "table" and type(s.url) == "string" and s.url ~= "" then
+                out[#out + 1] = {
+                    url = autoUnescapeSlashes(s.url),
+                    mime = s.mime or "hls",
+                    name = "GDrive",
+                    headers = { ["Referer"] = origin .. "/" },
+                }
+            end
+        end
+        return out
+    end,
+}
+
 return M
