@@ -9,7 +9,7 @@ id             = "fanfiction_net"
 name           = "FanFiction.net"
 version        = "1.0.0"
 language       = "mtl"
-icon           = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/fanfiction_net.png"
+icon           = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/fanfiction_net.png"
 charset        = "UTF-8"
 search_filters = true
 

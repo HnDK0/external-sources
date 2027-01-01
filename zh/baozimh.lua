@@ -3,7 +3,7 @@ name     = "包子漫畫 (Baozi Manga)"
 version  = "1.0.0"
 baseUrl  = "https://www.twmanga.com"
 language = "zh"
-icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/baozimh.png"
+icon     = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/baozimh.png"
 content_type = "manga"
 
 -- 包子漫畫 (Baozi Manga) — Chinese (traditional) manga aggregator.

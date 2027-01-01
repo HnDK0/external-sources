@@ -23,7 +23,7 @@ baseUrl      = "https://s13.nontonanimeid.boats/"
 local SITE   = "https://s13.nontonanimeid.boats"
 language     = "id"
 content_type = "video"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/nontonanimeid_boats.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/nontonanimeid_boats.png"
 
 local BATCH_TIMEOUT = 12000
 local EMBED_REFERER = SITE .. "/"

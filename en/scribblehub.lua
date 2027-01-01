@@ -9,7 +9,7 @@ name         = "ScribbleHub"
 version      = "1.0.8"
 baseUrl      = "https://www.scribblehub.com/"
 language     = "en"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/scribblehub.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/scribblehub.png"
 
 -- The app passes the search text inside getCatalogFiltered (reserved key
 -- "_query") so it can be combined with the selected filters. Must be boolean.

@@ -4,7 +4,7 @@ name           = "MeioNovels"
 version        = "1.1.4"
 baseUrl        = "https://meionovels.com"
 language       = "id"
-icon           = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/meionovels.png"
+icon           = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/meionovels.png"
 search_filters = true
 
 -- Новые сборки приложения рисуют рейтинг и topRightBadge вместе и выставляют

@@ -24,7 +24,7 @@ baseUrl      = "https://v21.kuramanime.bet/"
 local SITE   = "https://v21.kuramanime.bet"
 language     = "id"
 content_type = "video"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/kuramanime.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/kuramanime.png"
 
 local PAGE_TIMEOUT     = 15000
 local CONFIG_TIMEOUT   = 10000

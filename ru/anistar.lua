@@ -17,7 +17,7 @@ version     = "1.0.0"
 baseUrl     = "https://anistar.org"
 language    = "ru"
 charset     = "windows-1251"
-icon        = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/anistar.png"
+icon        = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/anistar.png"
 -- Cloudflare «Just a moment…» на всех страницах: движок решает челлендж сам.
 cf_options  = { whitelist = false }
 

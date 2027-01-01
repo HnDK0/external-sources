@@ -4,7 +4,7 @@ name     = "Kagane"
 version  = "1.0.0"
 baseUrl  = "https://kagane.moe"
 language = "en"
-icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/kagane.png"
+icon     = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/kagane.png"
 content_type = "manga"
 search_filters = true
 -- kstatic.to authorizes page-image reads by the source Origin, not Referer.

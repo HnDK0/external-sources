@@ -11,7 +11,7 @@ name        = "AnimeVost"
 version     = "1.0.0"
 baseUrl     = "https://animevost.org"
 language    = "ru"
-icon        = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/animevost.png"
+icon        = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/animevost.png"
 
 -- ── GUARD: старые сборки без require_lib/либ ──
 -- Top-level обязан загрузиться без новых API (иначе плагин молча исчезает из

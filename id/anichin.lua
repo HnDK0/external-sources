@@ -21,7 +21,7 @@ content_type = "video"
 referer      = "https://anichin.moe/"
 -- Иконка — favicon сайта (проверен 200): она квадратная (150x150),
 -- в отличие от логотипа 270x50.
-icon        = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/anichin.png"
+icon        = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/anichin.png"
 
 local CATALOG = SITE .. "/anime/"
 local SEARCH  = SITE .. "/?s="

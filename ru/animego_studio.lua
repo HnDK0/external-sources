@@ -32,7 +32,7 @@ name         = "AnimeGO (studio)"
 version      = "1.0.0"
 baseUrl      = "https://animego.studio"
 language     = "ru"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/animego_studio.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/animego_studio.png"
 
 -- ── GUARD: старые сборки без require_lib / sha256 ──
 -- Top-level обязан загрузиться без новых API, иначе плагин молча исчезает из

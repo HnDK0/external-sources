@@ -24,7 +24,7 @@ baseUrl      = "https://v18.animasu.dog/"
 local SITE   = "https://v18.animasu.dog"
 language     = "id"
 content_type = "video"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/animasu.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/animasu.png"
 
 local PAGE_TIMEOUT = 15000
 

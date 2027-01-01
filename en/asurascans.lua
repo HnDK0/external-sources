@@ -4,7 +4,7 @@ name     = "Asura Scans"
 version  = "1.7.3"
 baseUrl  = "https://asurascans.com"
 language = "en"
-icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/asurascans.webp"
+icon     = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/asurascans.webp"
 content_type = "manga"
 -- Browse page accepts search text + filters in one query (params verified in
 -- _astro/BrowseFilters.*.js): q, genres, status, type, sort, order, page.

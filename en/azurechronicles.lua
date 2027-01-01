@@ -31,7 +31,7 @@ name = "Azure Chronicles"
 version = "1.0.0"
 baseUrl = "https://azurechronicles.com"
 language = "en"
-icon = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/azurechronicles.png"
+icon = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/azurechronicles.png"
 search_filters = true
 referer = "https://azurechronicles.com/"
 

@@ -43,7 +43,7 @@ name     = "NovelPia (Free)"
 version  = "1.0.1"
 baseUrl  = "https://novelpia.com"
 language = "ko"
-icon     = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/novelpia.png"
+icon     = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/novelpia.png"
 
 -- getCatalogFiltered reads filters._query, so search+filter is one call.
 search_filters = true

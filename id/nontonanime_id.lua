@@ -23,7 +23,7 @@ baseUrl      = "https://nontonanime.id/"
 local SITE   = "https://nontonanime.id"
 language     = "id"
 content_type = "video"
-icon         = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/nontonanime_id.png"
+icon         = "https://cdn.jsdelivr.net/gh/HnDK0/external-sources@jsdelivr-v2/icons/nontonanime_id.png"
 
 local BATCH_TIMEOUT = 10000
 local _vidhighRefreshReported = {}
