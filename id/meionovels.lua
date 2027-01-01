@@ -1,11 +1,16 @@
 -- ── Metadata ──────────────────────────────────────────────────────────────────
 id             = "meionovels"
 name           = "MeioNovels"
-version        = "1.1.3"
+version        = "1.1.4"
 baseUrl        = "https://meionovels.com"
 language       = "id"
 icon           = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/v2/icons/meionovels.png"
 search_filters = true
+
+-- Новые сборки приложения рисуют рейтинг и topRightBadge вместе и выставляют
+-- этот флаг. Старые сборки прячут рейтинг при topRightBadge, поэтому только
+-- в них рейтинг добавляется в текст бейджа.
+local DUAL_BADGE = rawget(_G, "card_badge_with_rating") == true
 
 -- ── Guard: old app builds without require_lib ────────────────────────────────
 -- Top-level must load without require_lib (otherwise the plugin silently
@@ -127,8 +132,9 @@ local function parseCatalogPage(body)
                     rating = rEl and parseRating(rEl.text) or nil,
                 }
 
-                -- Top cover badges (VIP / New / HTL); topRightBadge overrides
-                -- the native rating display, so append the rating to it.
+                -- Верхние бейджи (VIP / New / HTL). В старых сборках
+                -- topRightBadge перекрывает нативный рейтинг, поэтому там
+                -- рейтинг дописывается в бейдж; новые сборки показывают его рядом.
                 local tops, topSeen = {}, {}
                 for _, s in ipairs(html_select(card.html, "span.absolute.top-2")) do
                     local t = string_clean(s.text)
@@ -139,7 +145,9 @@ local function parseCatalogPage(body)
                 end
                 if #tops > 0 then
                     local badge = table.concat(tops, " · ")
-                    if item.rating then badge = badge .. " · ★ " .. item.rating end
+                    if item.rating and not DUAL_BADGE then
+                        badge = badge .. " · ★ " .. item.rating
+                    end
                     item.topRightBadge = badge
                 end
 

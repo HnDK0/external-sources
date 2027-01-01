@@ -145,6 +145,8 @@ image_origin = "https://site.com"
 - Does not affect the plugin's own HTTP requests (`http_get`/`http_post`) — set `Origin` there via `config.headers`.
 - If the CDN accepts the Referer, `image_origin` is not needed; if it requires the Origin, `referer` alone is not enough.
 
+**AVIF covers and pages.** The app's image loader rejects `image/avif`. If a site serves covers or chapter pages as `.avif`, rewrite only those URLs to WordPress Photon: `https://i0.wp.com/<host><path>` (Photon re-encodes them to webp/jpeg); leave all other URLs unchanged. Verify that the result is served as a decodable `image/webp` or `image/jpeg`.
+
 ---
 
 ## Required Functions
@@ -200,7 +202,7 @@ Badges `topRightBadge`, `bottomRightBadge`, `bottomLeftBadge` are short labels o
 card cover (styled like the rating badge). They accept a string (any text) or a
 number; empty strings, `nil`, tables and booleans are ignored. Positions:
 
-- `topRightBadge` — top right; when set, it overrides the displayed `rating` (`rating` still feeds sorting in the catalog)
+- `topRightBadge` — top right. New MiruTime builds display it together with `rating` in one row (badge on the left, rating at the right edge); older builds hide `rating` when `topRightBadge` is set. Detect the capability with `local DUAL_BADGE = rawget(_G, "card_badge_with_rating") == true` and set `topRightBadge` only when `DUAL_BADGE or not item.rating` — otherwise the rating disappears on older builds. `rating` still feeds sorting in the catalog.
 - `bottomRightBadge` — bottom right
 - `bottomLeftBadge` — bottom left
 
@@ -212,6 +214,54 @@ conflict with badges: the top-right badge/rating is width-limited and never cove
 when both bottom badges are shown, each is limited to half the cover width. On cards
 with the title on the cover, the bottom badges `bottomRightBadge`/`bottomLeftBadge`
 are hidden.
+
+#### Badges: what to show, combining, size
+
+There is one test: if the badge is removed, does picking a book from the list get worse?
+If not, leave it out. Useful badges distinguish books in the list and are not visible
+otherwise: content type (novel/manga/manhwa) in a mixed catalog, language (when the
+catalog is multilingual or the site has translations — short `EN`, `RU`, `JA`), status,
+latest chapter number, rank/top, VIP/paywall access, quality warning, or author/genre
+when the card does not show them. A badge is not a place for noise: view/like counters,
+site service text, empty strings, the source name (the source icon is already there)
+and duplicates should be skipped. No data — omit the key.
+
+- Put different facts in different corners; merge only paired/short facts into one
+  corner with `" · "`. Keep the important part first: the 40 UTF-16 unit limit cuts the
+  tail, and on a narrow card the text also ellipsizes.
+- Build the badge from a table with `table.concat(parts, " · ")`, skipping empty parts
+  and duplicates; never leave a dangling separator or write long phrases:
+
+```lua
+local parts = {}
+if chapters then parts[#parts + 1] = chapters .. " ch" end
+if lang and lang ~= "" then parts[#parts + 1] = lang end
+if #parts > 0 then item.bottomLeftBadge = table.concat(parts, " · ") end
+```
+
+- On new builds `rating` and `topRightBadge` are shown together in one row, so do not
+  duplicate the rating in the badge text: `"Rank: 3 · ★ 4.6"` would render a second star.
+  Detect `local DUAL_BADGE = rawget(_G, "card_badge_with_rating") == true`; with
+  `DUAL_BADGE` set both fields (the badge carries only meaningful text like `"Rank: 3"`),
+  while without the flag (an older build) rating has priority: do not set `topRightBadge`
+  when `rating` exists. If a plugin supports older builds by folding the rating into the
+  badge, append `★` only when `not DUAL_BADGE`; always set `rating` because it feeds
+  catalog sorting.
+- Keep it short: 2–3 words (`"12 ch"`, `"Ongoing"`, `"VIP"`), not a sentence. The two
+  bottom badges share the cover width, so the bottom ones must be the shortest. Top-right
+  is the most reliable corner (card styles don't hide it), but it shrinks when the
+  content-type or "in library" badge sits on the left.
+- Bottom badges are not always visible: on cards with the title on the cover (`OnCover` /
+  `OnCoverAbove` styles and compact search results) they are hidden, and the update
+  dot/source label can cover the bottom-left corner. So don't rely on a bottom corner
+  for a must-have signal.
+- Don't use line breaks; emoji are fine when meaningful (one symbol), but keep in mind
+  each takes 2 UTF-16 code units and extra width.
+
+Bad: `"Rank: 3 · NEW · 18+ · 4.6"` (everything in one pile, duplicate rating, will be
+cut), `"Latest chapter: 12"` in a bottom corner (too long), `"None"` instead of omitting
+the badge, `topRightBadge = "★ 4.6"` without `rating` (rating won't affect sorting),
+`topRightBadge = "Rank: 3 · ★ 4.6"` with `DUAL_BADGE` (duplicate native star).
 
 ### getCatalogSearch(index, query)
 
@@ -713,26 +763,26 @@ function getBookDescription(bookUrl)
 end
 ```
 
-If `getChapterList` also loads the book page (for example, to extract `novelId` from `og:url`), hook it up too:
+If `getChapterList` also loads the book page (for example, to extract `novelId` from `og:url`), hook it up too — but only for stable metadata; fetch the chapter list with a fresh request:
 
 ```
 function getChapterList(bookUrl)
-    local body = fetchPage(bookUrl)  -- free if already cached
+    local body = fetchPage(bookUrl)  -- stable metadata only (for example, an id)
     if not body then return {} end
 
     local ogUrl = html_attr(body, "meta[property='og:url']", "content")
-    -- ... then an AJAX request for the chapters
+    -- ... then an AJAX request for the chapters; if chapters come from HTML, use direct http_get
 end
 ```
 
 **Bottom line:** instead of 5–6 requests to the book page — **1 request + N AJAX calls**.
 
-> **Note:** the cache lives only for the duration of a single plugin run. It's reset between different engine calls — there are no memory leaks.
+> **Note:** in MiruTime the cache lives for the whole plugin session (until the plugin is unloaded or the app restarts) and is **not** reset between individual engine calls. Therefore do not read potentially stale data (the book page or chapter list) from cache during update checks.
 
 > **⚠️ Important regarding `getChapterListHash` and `getChapterList`:**
 >
 > - `getChapterListHash` **must NOT** use `fetchPage`. Its job is to detect whether the chapter list has changed (new chapters, updates). If it reads the page from cache, the hash will always be stale and the update trigger won't fire. Always use a direct `http_get(bookUrl)`.
-> - `getChapterList` **may** use `fetchPage`, but only to extract stable metadata (e.g. `novelId` from `og:url`), while fetching the actual chapter list via a separate, uncached request (AJAX, JSON API). If `getChapterList` parses chapters directly from the book page's HTML, it must also use a direct `http_get`, not `fetchPage`.
+> - `getChapterList` must not read the chapter list from `fetchPage` or a session-scoped detail cache: after `getChapterListHash` changes, the app calls `getChapterList` in the same session, so a stale cache returns the old list and the new hash gets saved — future updates will not be detected. Use `fetchPage` only for stable metadata (e.g. `novelId` from `og:url`), and fetch the chapter list via a separate uncached request (AJAX, JSON API). If `getChapterList` parses chapters directly from the book page's HTML, use a direct `http_get(bookUrl)`; if you use `require_lib("fetch")`, call `LIB("fetch").clear(bookUrl)` before `page(bookUrl)`.
 
 ---
 
